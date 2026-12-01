@@ -200,7 +200,7 @@ jobs:
 
       - name: Publish GitHub Release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           IPA: ${{ steps.pkg.outputs.ipa }}
           VERSION: ${{ steps.pkg.outputs.version }}
           BUNDLE: ${{ steps.pkg.outputs.bundle }}
