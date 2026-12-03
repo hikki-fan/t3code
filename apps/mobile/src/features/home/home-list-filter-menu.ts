@@ -7,6 +7,7 @@ import { msg } from "gt-react-native";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import type { HomeThreadListLayout } from "./home-thread-list-layout";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -37,8 +38,10 @@ export function buildHomeListFilterMenuItems(
     readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly selectedProjectKey: string | null;
+    readonly threadListLayout?: HomeThreadListLayout;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly onThreadListLayoutChange?: (layout: HomeThreadListLayout) => void;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -82,6 +85,30 @@ export function buildHomeListFilterMenuItems(
           selected: props.selectedProjectKey === project.key,
           onPress: () => props.onProjectChange(project.key),
         })),
+      ],
+    });
+  }
+
+  if (props.onThreadListLayoutChange) {
+    const layout = props.threadListLayout === "flat" ? "flat" : "grouped";
+    items.push({
+      id: "thread-list-layout",
+      title: resolve(msg({ context: "filter menu heading" })`Layout`),
+      items: [
+        {
+          id: "thread-list-layout:grouped",
+          title: resolve(msg("Group by project")),
+          subtitle: resolve(msg("Show project headers with collapsible threads")),
+          selected: layout === "grouped",
+          onPress: () => props.onThreadListLayoutChange?.("grouped"),
+        },
+        {
+          id: "thread-list-layout:flat",
+          title: resolve(msg("Flat list")),
+          subtitle: resolve(msg("Show every thread in one list")),
+          selected: layout === "flat",
+          onPress: () => props.onThreadListLayoutChange?.("flat"),
+        },
       ],
     });
   }
