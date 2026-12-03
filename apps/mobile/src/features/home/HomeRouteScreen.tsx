@@ -44,6 +44,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { useHomeThreadListLayout } from "./use-home-thread-list-layout";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -121,6 +122,7 @@ export function HomeRouteScreen() {
     setSelectedEnvironmentId,
     setSelectedProjectKey,
   } = useHomeListOptions(availableEnvironmentIds);
+  const { threadListLayout, setThreadListLayout } = useHomeThreadListLayout();
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>
@@ -182,8 +184,10 @@ export function HomeRouteScreen() {
                 projects: projectFilterOptions,
                 selectedEnvironmentId,
                 selectedProjectKey,
+                threadListLayout,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
+                onThreadListLayoutChange: setThreadListLayout,
               },
               m,
             ),

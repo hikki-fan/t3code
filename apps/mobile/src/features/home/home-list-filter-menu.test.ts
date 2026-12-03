@@ -48,3 +48,21 @@ it("filters to an environment whose ID is all instead of resetting on Android", 
   findAppBarMenuItem(items, "environment:all")?.onPress();
   expect(changes).toEqual(["all"]);
 });
+
+it("offers a layout toggle between grouped and flat lists", () => {
+  const layouts: string[] = [];
+  const items = buildHomeListFilterMenuItems({
+    environments: [],
+    projects: [],
+    selectedEnvironmentId: null,
+    selectedProjectKey: null,
+    threadListLayout: "grouped",
+    onEnvironmentChange: () => {},
+    onProjectChange: () => {},
+    onThreadListLayoutChange: (layout) => layouts.push(layout),
+  });
+  findAppBarMenuItem(items, "thread-list-layout:flat")?.onPress();
+  expect(layouts).toEqual(["flat"]);
+  expect(findAppBarMenuItem(items, "thread-list-layout:grouped")?.selected).toBe(true);
+  expect(findAppBarMenuItem(items, "thread-list-layout:flat")?.selected).toBe(false);
+});
