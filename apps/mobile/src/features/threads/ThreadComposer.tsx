@@ -85,6 +85,9 @@ import {
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ComposerQuotaChip } from "./ComposerQuotaChip";
+import { ComposerQuotaSheet } from "./ComposerQuotaSheet";
+import { useComposerQuota } from "./useComposerQuota";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -482,6 +485,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
+  const [quotaDetailOpen, setQuotaDetailOpen] = useState(false);
+  const composerQuota = useComposerQuota({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    isDraft: props.isDraft,
+    instanceId: currentModelSelection.instanceId,
+    model: currentModelSelection.model,
+    providers: props.serverConfig?.providers ?? [],
+    sources: props.serverConfig?.usageLimitSources ?? [],
+    composerQuotaSupported: props.serverConfig?.environment.capabilities.composerQuota === true,
+    detailOpen: quotaDetailOpen,
+  });
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
@@ -1069,6 +1084,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  <ComposerQuotaChip
+                    view={composerQuota.view}
+                    size={usesLargeControls ? "large" : "regular"}
+                    onPress={() => setQuotaDetailOpen(true)}
+                  />
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction
@@ -1190,6 +1210,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
+      {quotaDetailOpen ? (
+        <ComposerQuotaSheet
+          view={composerQuota.view}
+          onClose={() => setQuotaDetailOpen(false)}
+        />
+      ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>
