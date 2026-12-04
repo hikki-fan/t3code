@@ -463,31 +463,16 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
-  const homeListItems = useMemo(
-    () =>
-      buildHomeThreadListItems({
-        layout: threadListLayout,
-        items: threadListV2Items,
-        scopes: projectScopes,
-        collapsedProjectKeys,
-        selectedProjectKey: props.selectedProjectKey,
-        searchQuery: props.searchQuery,
-        ungroupedTitle: gt`No project`,
-      }),
-    [
-      collapsedProjectKeys,
-      gt,
-      projectScopes,
-      props.searchQuery,
-      props.selectedProjectKey,
-      threadListLayout,
-      threadListV2Items,
-    ],
-  );
-  const hideProjectTitleKeys = useMemo(
-    () => homeThreadListHideProjectTitleKeys(homeListItems),
-    [homeListItems],
-  );
+  const homeListItems = buildHomeThreadListItems({
+    layout: threadListLayout,
+    items: threadListV2Items,
+    scopes: projectScopes,
+    collapsedProjectKeys,
+    selectedProjectKey: v2ScopedProjectGroup?.key ?? null,
+    searchQuery: props.searchQuery,
+    ungroupedTitle: gt`No project`,
+  });
+  const hideProjectTitleKeys = homeThreadListHideProjectTitleKeys(homeListItems);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;

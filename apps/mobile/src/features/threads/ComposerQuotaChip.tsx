@@ -13,19 +13,26 @@ export function ComposerQuotaChip(props: {
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const label =
-    props.view.phase === "cleared"
-      ? null
-      : props.view.phase === "ready" && props.view.snapshot.windows.length > 0
-        ? formatComposerQuotaLine(props.view.snapshot.windows, resolve)
-        : "—";
-  if (label === null || label.length === 0) return null;
-  const unavailable = label === "—";
+  const { view } = props;
+  if (view.phase === "hidden" || view.phase === "cleared") return null;
+  const unavailable = view.phase === "unavailable";
+  const pooled = view.phase === "pooled";
+  const quota =
+    view.phase === "pooled"
+      ? formatComposerQuotaLine(view.quota.windows, resolve)
+      : view.phase === "ready"
+        ? formatComposerQuotaLine(view.snapshot.windows, resolve)
+        : "";
+  const label = unavailable ? "−" : pooled ? gt`Pool · ${{ quota }}` : quota;
   return (
     <View className="min-w-0 shrink">
       <Pressable
         accessibilityLabel={
-          unavailable ? gt`Quota unavailable` : gt`Remaining quota ${{ quota: label }}`
+          unavailable
+            ? gt`Quota unavailable`
+            : pooled
+              ? gt`Subscription pool remaining quota: ${{ quota }}`
+              : gt`Remaining quota ${{ quota: label }}`
         }
         accessibilityRole="button"
         accessibilityHint={gt`Show quota details`}
@@ -34,10 +41,7 @@ export function ComposerQuotaChip(props: {
         className="max-w-full rounded-lg px-1.5 py-1 active:opacity-60"
       >
         <Text
-          className={cn(
-            props.size === "large" ? "text-sm" : "text-2xs",
-            "text-foreground-muted",
-          )}
+          className={cn(props.size === "large" ? "text-sm" : "text-2xs", "text-foreground-muted")}
           numberOfLines={2}
           ellipsizeMode="tail"
         >

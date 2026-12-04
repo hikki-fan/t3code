@@ -1,180 +1,157 @@
-import { describe, expect, it } from "vitest";
-import type {
+import {
+  ProviderDriverKind,
   ProviderInstanceId,
-  ServerProvider,
-  ServerProviderUsageWindow,
-  UsageLimitSourceAccount,
-  UsageLimitSourceSnapshots,
+  OrchestrationV2ProviderThreadJson,
+  ThreadId,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { describe, expect, vi } from "vite-plus/test";
+import { it } from "@effect/vitest";
 
 import {
-  magpieSessionKeys,
-  parseMagpieRouteBody,
-  parseMagpieServed,
-  resolveComposerQuotaSnapshot,
+  magpieThreadIdentity,
+  resolveComposerQuota,
+  selectMagpieThreadRecord,
 } from "./ComposerQuota.ts";
 
-function window(
-  partial: Partial<ServerProviderUsageWindow> &
-    Pick<ServerProviderUsageWindow, "id" | "kind" | "label" | "usedPercent">,
-): ServerProviderUsageWindow {
-  return partial;
-}
-
-function provider(endpoint?: string): ServerProvider {
+function provider(driver = "codex", endpoint?: string, instanceId = driver) {
   return {
-    instanceId: "codex" as ProviderInstanceId,
-    driver: "codex",
-    displayName: "Codex",
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
     enabled: true,
-    state: "ready",
+    installed: true,
+    version: "1",
+    status: "ready",
     models: [],
     slashCommands: [],
     skills: [],
-    auth: {
-      status: "authenticated",
-      email: "direct@example.com",
-      ...(endpoint ? { endpoint } : {}),
-    },
+    checkedAt: "2026-12-04T10:00:00.000Z",
+    auth: { status: "authenticated", ...(endpoint ? { endpoint } : {}) },
     usageLimits: {
       checkedAt: "2026-12-04T10:00:00.000Z",
-      windows: [
-        window({
-          id: "primary",
-          kind: "session",
-          label: "Session",
-          usedPercent: 20,
-          windowDurationMins: 300,
-        }),
-      ],
+      windows: [{ id: "primary", kind: "session", label: "5h", usedPercent: 20 }],
     },
-  } as ServerProvider;
+  } satisfies ServerProvider;
 }
 
-function account(id: string, email: string, usedPercent: number): UsageLimitSourceAccount {
-  return {
+const decodeProviderThread = Schema.decodeUnknownSync(OrchestrationV2ProviderThreadJson);
+
+function record(
+  id: string,
+  instanceId: string,
+  ordinal: number,
+  nativeId: string | null,
+  driver = "codex",
+  strength = "strong",
+) {
+  const now = "2026-12-04T10:00:00.000Z";
+  return decodeProviderThread({
     id,
-    driver: "codex",
-    email,
-    usageLimits: {
-      checkedAt: "2026-12-04T10:05:00.000Z",
-      windows: [
-        window({
-          id: "primary",
-          kind: "session",
-          label: "Session",
-          usedPercent,
-          windowDurationMins: 300,
-        }),
-      ],
-    },
-  };
+    providerInstanceId: instanceId,
+    driver,
+    lastRunOrdinal: ordinal,
+    firstRunOrdinal: 1,
+    providerSessionId: "client-session",
+    appThreadId: "app-thread",
+    ownerNodeId: null,
+    nativeThreadRef: { driver, nativeId, strength },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
-const sources: UsageLimitSourceSnapshots = [
-  {
-    id: "hub" as UsageLimitSourceSnapshots[number]["id"],
-    kind: "cliproxy",
-    label: "Magpie",
-    origin: "http://127.0.0.1:3425",
-    checkedAt: "2026-12-04T10:05:00.000Z",
-    accounts: [account("alice.json", "alice@example.com", 30), account("bob.json", "bob@example.com", 90)],
-  },
-];
+describe("ComposerQuota", () => {
+  it.effect("uses only native windows for direct providers", () =>
+    Effect.gen(function* () {
+      const direct = provider();
+      const result = yield* resolveComposerQuota(
+        { instanceId: direct.instanceId },
+        direct,
+        [],
+        undefined,
+      );
+      expect(result).toMatchObject({
+        source: "native",
+        status: "ready",
+        account: { recentlyUsed: false },
+        windows: [{ usedPercent: 20 }],
+      });
+    }),
+  );
 
-describe("parseMagpieRouteBody", () => {
-  it("treats a missing route as unrouted", () => {
-    expect(parseMagpieRouteBody({ route: null })).toEqual({ kind: "unrouted" });
-    expect(parseMagpieRouteBody({})).toEqual({ kind: "unrouted" });
+  it.effect("never queries by the app thread id or deprecated client-supplied session id", () =>
+    Effect.gen(function* () {
+      const routed = provider("codex", "http://127.0.0.1:3425");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("Unexpected outgoing request"));
+      try {
+        expect(
+          yield* resolveComposerQuota({ instanceId: routed.instanceId }, routed, [], undefined),
+        ).toMatchObject({ reason: "unrouted" });
+        expect(
+          yield* resolveComposerQuota(
+            {
+              instanceId: routed.instanceId,
+              threadId: ThreadId.make("app-thread"),
+              providerSessionId: "client-session",
+            },
+            routed,
+            [],
+            undefined,
+          ),
+        ).toMatchObject({ reason: "unconfirmed", windows: [] });
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    }),
+  );
+
+  it("uses active first for the requested instance, otherwise the latest record of that instance", () => {
+    const active = record("a", "codex", 1, "native-a");
+    const latest = record("b", "codex", 4, "native-b");
+    const other = record("other", "alternate", 3, "native-other");
+    const records = [latest, other, active];
+    expect(selectMagpieThreadRecord(records, active.id, undefined)).toBe(active);
+    expect(selectMagpieThreadRecord(records, active.id, active.providerInstanceId)).toBe(active);
+    expect(selectMagpieThreadRecord(records, other.id, active.providerInstanceId)).toBe(latest);
+    expect(selectMagpieThreadRecord(records, active.id, other.providerInstanceId)).toBe(other);
+    expect(selectMagpieThreadRecord(records, null, undefined)).toBeUndefined();
   });
 
-  it("reads a served email from the route", () => {
-    expect(parseMagpieRouteBody({ route: { served: "alice@example.com" } })).toEqual({
-      kind: "served",
-      hint: { emails: ["alice@example.com"] },
-    });
-    expect(parseMagpieServed({ email: "alice@example.com", id: "alice.json" })).toEqual({
-      emails: ["alice@example.com"],
-      ids: ["alice.json"],
-      labels: [],
-    });
-  });
-});
-
-describe("resolveComposerQuotaSnapshot", () => {
-  it("uses native windows for a direct provider", () => {
-    const result = resolveComposerQuotaSnapshot({
-      provider: provider(),
-      sources,
-      model: "gpt-5",
-      route: { kind: "native" },
-    });
-    expect(result.status).toBe("ready");
-    expect(result.source).toBe("native");
-    expect(result.account?.recentlyUsed).toBe(false);
-    expect(result.windows[0]?.usedPercent).toBe(20);
-  });
-
-  it("returns unrouted for a new Magpie session without a confirmed account", () => {
+  it("rejects weak, missing, tied conflicting and wrong-driver references", () => {
+    const direct = provider();
+    expect(magpieThreadIdentity(record("missing", "codex", 2, null), direct)).toBeUndefined();
     expect(
-      resolveComposerQuotaSnapshot({
-        provider: provider("http://127.0.0.1:3425"),
-        sources,
-        model: "gpt-5",
-        route: { kind: "unrouted" },
-      }).reason,
-    ).toBe("unrouted");
-  });
-
-  it("never borrows another Magpie account when the served identity is not unique", () => {
-    const result = resolveComposerQuotaSnapshot({
-      provider: provider("http://127.0.0.1:3425"),
-      sources,
-      model: "gpt-5",
-      threadId: "thread-1",
-      route: { kind: "served", hint: {} },
-    });
-    expect(result.status).toBe("unavailable");
-    expect(result.reason).toBe("unconfirmed");
-    expect(result.windows).toEqual([]);
-  });
-
-  it("returns only the uniquely served Magpie account, labeled recently used", () => {
-    const result = resolveComposerQuotaSnapshot({
-      provider: provider("http://127.0.0.1:3425"),
-      sources,
-      model: "gpt-5",
-      threadId: "thread-1",
-      route: { kind: "served", hint: { emails: ["alice@example.com"] } },
-    });
-    expect(result.status).toBe("ready");
-    expect(result.source).toBe("magpie");
-    expect(result.account?.email).toBe("alice@example.com");
-    expect(result.account?.recentlyUsed).toBe(true);
-    expect(result.windows[0]?.usedPercent).toBe(30);
-  });
-
-  it("marks a missing Magpie route API as unsupported", () => {
+      magpieThreadIdentity(record("weak", "codex", 2, "native", "codex", "weak"), direct),
+    ).toBeUndefined();
+    const conflicting = [record("a", "codex", 2, "a"), record("b", "codex", 2, "b")];
+    expect(selectMagpieThreadRecord(conflicting, null, direct.instanceId)).toBeUndefined();
     expect(
-      resolveComposerQuotaSnapshot({
-        provider: provider("http://127.0.0.1:3425"),
-        sources,
-        model: "gpt-5",
-        threadId: "thread-1",
-        route: { kind: "unsupported" },
-      }).reason,
-    ).toBe("unsupported");
+      magpieThreadIdentity(record("b", "codex", 2, "b", "antigravity"), direct),
+    ).toBeUndefined();
   });
-});
 
-describe("magpieSessionKeys", () => {
-  it("includes the thread and instance, then any provider session", () => {
+  it("constructs only strong Codex and hashed bridge session keys", () => {
+    expect(magpieThreadIdentity(record("a", "codex", 1, "native-a"), provider())).toEqual({
+      session: "native-a",
+      provider: "codex",
+    });
     expect(
-      magpieSessionKeys({
-        threadId: "thread-1" as never,
-        instanceId: "codex" as ProviderInstanceId,
-        providerSessionId: "sess-1",
-      }),
-    ).toEqual(["t3:thread-1:codex", "thread-1", "sess-1"]);
+      magpieThreadIdentity(
+        record("a", "antigravity", 1, "native-a", "antigravity"),
+        provider("antigravity"),
+      ),
+    ).toEqual({
+      session: "t3-agy-c91ab4594aece00076986d18a377dce63c9f85c16984f1f6875f258daae56433",
+      provider: "antigravity-bridge",
+    });
   });
 });

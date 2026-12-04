@@ -12,7 +12,9 @@ export function useHomeThreadListLayout() {
   const loaded = AsyncResult.isSuccess(preferencesResult);
   const threadListLayout: HomeThreadListLayout =
     loaded && preferencesResult.value.threadListLayout === "flat" ? "flat" : "grouped";
-  const collapsedProjectGroups = loaded ? preferencesResult.value.collapsedProjectGroups : undefined;
+  const collapsedProjectGroups = loaded
+    ? preferencesResult.value.collapsedProjectGroups
+    : undefined;
   const collapsedProjectKeys = useMemo(
     () => new Set(collapsedProjectGroups ?? []),
     [collapsedProjectGroups],

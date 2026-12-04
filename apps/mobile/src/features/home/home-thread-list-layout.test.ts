@@ -6,10 +6,16 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../../test-fixtures";
-import type { ThreadListV2ListItem, ThreadListV2ThreadListItem } from "../threads/threadListV2";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  type ThreadListV2ListItem,
+  type ThreadListV2ThreadListItem,
+} from "../threads/threadListV2";
 import {
   buildHomeThreadListItems,
   homeThreadListHideProjectTitleKeys,
+  homeThreadListItemsAreEqual,
   UNGROUPED_PROJECT_SCOPE_KEY,
   type HomeProjectHeaderListItem,
 } from "./home-thread-list-layout";
@@ -143,7 +149,13 @@ describe("buildHomeThreadListItems", () => {
       `project-header:${betaScope.key}`,
       `v2-thread:${environmentId}:${betaThread.id}`,
     ]);
-    expect(headers(items).map((header) => ({ title: header.title, count: header.count, expanded: header.expanded }))).toEqual([
+    expect(
+      headers(items).map((header) => ({
+        title: header.title,
+        count: header.count,
+        expanded: header.expanded,
+      })),
+    ).toEqual([
       { title: "Alpha", count: 1, expanded: true },
       { title: "Beta", count: 1, expanded: true },
     ]);
@@ -214,9 +226,99 @@ describe("buildHomeThreadListItems", () => {
       `v2-thread:${environmentId}:${workingThread.id}`,
       `project-header:${betaScope.key}`,
       `v2-thread:${environmentId}:${betaThread.id}`,
-      `project-header:${alphaScope.key}`,
+      "v2-settled-shelf",
       `v2-thread:${environmentId}:${alphaThread.id}`,
     ]);
+    expect([...homeThreadListHideProjectTitleKeys(items)]).toEqual([threadItem(betaThread).key]);
+  });
+
+  it.each([false, true])(
+    "keeps trailing shelves without active threads (expanded=%s)",
+    (expanded) => {
+      const snoozed = {
+        type: "v2-snoozed-shelf",
+        key: "v2-snoozed-shelf",
+        count: 2,
+        disabled: false,
+        expanded,
+      } as const;
+      const settled = {
+        type: "v2-settled-shelf",
+        key: "v2-settled-shelf",
+        count: 3,
+        disabled: false,
+        expanded,
+      } as const;
+      const result = buildHomeThreadListItems({
+        layout: "grouped",
+        items: [snoozed, ...(expanded ? [threadItem(alphaThread)] : []), settled],
+        scopes,
+        collapsedProjectKeys: new Set(),
+        selectedProjectKey: null,
+        searchQuery: "",
+        ungroupedTitle: "No project",
+      });
+      expect(result[0]).toBe(snoozed);
+      expect(result.at(-1)).toBe(settled);
+      expect(headers(result)).toEqual([]);
+    },
+  );
+
+  it("keeps a lone header when the selection does not match and compares fallback project references", () => {
+    const result = buildHomeThreadListItems({
+      layout: "grouped",
+      items: [threadItem(alphaThread)],
+      scopes,
+      collapsedProjectKeys: new Set(),
+      selectedProjectKey: betaScope.key,
+      searchQuery: "",
+      ungroupedTitle: "No project",
+    });
+    const [header] = headers(result);
+    expect(header?.scopeKey).toBe(alphaScope.key);
+    expect(
+      homeThreadListItemsAreEqual(header!, {
+        ...header!,
+        fallbackProjects: [...header!.fallbackProjects],
+      }),
+    ).toBe(true);
+    expect(
+      homeThreadListItemsAreEqual(header!, { ...header!, fallbackProjects: [{ ...alpha }] }),
+    ).toBe(false);
+  });
+
+  it("retains the settled shelf and its hidden count when no active rows remain and a page grows", () => {
+    const input = {
+      threads: [alphaThread, betaThread].map((thread) => ({
+        ...thread,
+        settledOverride: "settled" as const,
+      })),
+      environmentId: null,
+      searchQuery: "",
+      now: "2026-06-02T00:00:00.000Z",
+      settledShelfExpanded: true,
+    };
+    for (const settledLimit of [1, 2]) {
+      const layout = buildThreadListV2Items({ ...input, settledLimit });
+      const presented = buildThreadListV2ListItems({
+        ...layout,
+        settledShelfExpanded: true,
+        pendingTasks: [],
+      });
+      const result = buildHomeThreadListItems({
+        layout: "grouped",
+        items: presented,
+        scopes,
+        collapsedProjectKeys: new Set(),
+        selectedProjectKey: null,
+        searchQuery: "",
+        ungroupedTitle: "No project",
+      });
+      expect(layout.hiddenSettledCount).toBe(2 - settledLimit);
+      expect(result[0]).toMatchObject({ type: "v2-settled-shelf", count: 2, expanded: true });
+      expect(result.slice(1)).toHaveLength(settledLimit);
+      expect(headers(result)).toEqual([]);
+    }
   });
 
   it("omits the redundant header when a single project is already selected", () => {

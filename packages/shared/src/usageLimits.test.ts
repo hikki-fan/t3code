@@ -1246,6 +1246,31 @@ describe("pooled account columns", () => {
     expect(cursorUsageWindowDetails(ids.at(-1)!, pool)?.label).toBe(label);
   });
 
+  it("fills a missing exhausted Antigravity session in the pool without suppressing a different family", () => {
+    const geminiWeekly = {
+      ...weekly,
+      id: "gemini-weekly",
+      label: "Gemini · Weekly",
+      usedPercent: 100,
+      resetsAt: "2026-09-03T14:00:00.000Z",
+    };
+    const thirdParty = { ...window, id: "3p-5h", label: "Claude & GPT · 5-hour", usedPercent: 0 };
+    const driver = ProviderDriverKind.make("antigravity");
+    const blocked = { ...account("blocked", [geminiWeekly, thirdParty]), driver };
+    const available = {
+      ...account("available", [{ ...thirdParty, id: "gemini-5h", label: "Gemini · 5-hour" }]),
+      driver,
+    };
+    const [pool] = collectLimitPools([blocked, available], now);
+    const gemini = pool?.windows.find((entry) => entry.id === "gemini-5h");
+    expect(gemini?.remainingPercent).toBe(50);
+    expect(gemini?.members.find((member) => member.account === blocked)?.window).toMatchObject({
+      usedPercent: 100,
+      resetsAt: geminiWeekly.resetsAt,
+    });
+    expect(pool?.windows.find((entry) => entry.id === "3p-5h")?.remainingPercent).toBe(100);
+  });
+
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
     ["claudeAgent", "13:00", 40, "14:00", 100],

@@ -574,6 +574,9 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
+  projectMembers?: (
+    members: ReadonlyMap<LimitAccount, readonly LimitPoolMember[]>,
+  ) => ReadonlyMap<LimitAccount, readonly LimitPoolMember[]>,
 ): readonly LimitPool[] {
   const byDriver = new Map<ServerProvider["driver"], LimitAccount[]>();
   for (const account of accounts) {
@@ -582,25 +585,31 @@ export function collectLimitPools(
     else byDriver.set(account.driver, [account]);
   }
   return [...byDriver].map(([driver, members]) => {
-    const orderWindow = members
-      .flatMap((account) => account.limits.windows)
+    const sessionLabels = collectAntigravitySessionLabels(driver, members);
+    const expanded = new Map(
+      members.map((account) => [account, accountPoolMembers(account, now, sessionLabels)] as const),
+    );
+    const expandedByAccount = projectMembers?.(expanded) ?? expanded;
+    const included = [...expandedByAccount.keys()];
+    const orderWindow = included
+      .flatMap((account) => expandedByAccount.get(account)!.map((member) => member.window))
       .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
     const orderReset = (account: LimitAccount) => {
-      const window = account.limits.windows.find(
-        (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
-      );
-      return (
-        (window ? resetMillis(poolMember(account, window, now).window) : null) ??
-        Number.POSITIVE_INFINITY
-      );
+      const entry = expandedByAccount
+        .get(account)!
+        .find(
+          (member) =>
+            orderWindow && poolKey(driver, member.window) === poolKey(driver, orderWindow),
+        );
+      return (entry ? resetMillis(entry.window) : null) ?? Number.POSITIVE_INFINITY;
     };
-    const sorted = [...members].sort(
+    const sorted = included.sort(
       (left, right) =>
         orderReset(left) - orderReset(right) ||
         accountSortName(left).localeCompare(accountSortName(right)) ||
         left.key.localeCompare(right.key),
     );
-    return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
+    return { driver, accounts: sorted, windows: poolWindows(sorted, now, expandedByAccount) };
   });
 }
 
@@ -632,7 +641,56 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
   return driver === "codex" ? window.kind : `${window.kind}:${window.id}`;
 }
 
+const MAGPIE_ANTIGRAVITY_SESSION_SUFFIX = " · 5 hours";
+const MAGPIE_ANTIGRAVITY_WEEKLY_SUFFIX = " · 7 days";
+
+function antigravityWeeklyIdForSession(sessionId: string): string | null {
+  if (sessionId.endsWith("-5h")) return `${sessionId.slice(0, -3)}-weekly`;
+  if (sessionId.endsWith(MAGPIE_ANTIGRAVITY_SESSION_SUFFIX)) {
+    return `${sessionId.slice(0, -MAGPIE_ANTIGRAVITY_SESSION_SUFFIX.length)}${MAGPIE_ANTIGRAVITY_WEEKLY_SUFFIX}`;
+  }
+  return null;
+}
+
+function collectAntigravitySessionLabels(
+  driver: ServerProvider["driver"],
+  accounts: readonly LimitAccount[],
+): ReadonlyMap<string, string> {
+  const labels = new Map<string, string>();
+  if (driver !== "antigravity") return labels;
+  for (const account of accounts) {
+    for (const window of account.limits.windows) {
+      if (
+        window.kind === "session" &&
+        (window.id.endsWith("-5h") || window.id.endsWith(MAGPIE_ANTIGRAVITY_SESSION_SUFFIX)) &&
+        !labels.has(window.id)
+      ) {
+        labels.set(window.id, window.label);
+      }
+    }
+  }
+  return labels;
+}
+
+function antigravitySuppressedSessionLabel(
+  spentWeekly: ServerProviderUsageWindow,
+  sessionLabels: ReadonlyMap<string, string>,
+  sessionId: string,
+): string {
+  const existing = sessionLabels.get(sessionId);
+  if (existing !== undefined) return existing;
+  if (/\s*·\s*Weekly$/i.test(spentWeekly.label)) {
+    return spentWeekly.label.replace(/\s*·\s*Weekly$/i, " · 5-hour");
+  }
+  if (/\s*·\s*7 days$/i.test(spentWeekly.label)) {
+    return spentWeekly.label.replace(/\s*·\s*7 days$/i, MAGPIE_ANTIGRAVITY_SESSION_SUFFIX);
+  }
+  return `${spentWeekly.label} · 5-hour`;
+}
+
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
+  const antigravityWeeklyId =
+    account.driver === "antigravity" ? antigravityWeeklyIdForSession(reported.id) : null;
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(
@@ -640,7 +698,11 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
             window.usedPercent >= 100 &&
             (account.driver === "claudeAgent"
               ? window.id === "seven_day"
-              : account.driver === "codex" && window.kind === "weekly"),
+              : account.driver === "codex"
+                ? window.kind === "weekly"
+                : antigravityWeeklyId !== null &&
+                  window.kind === "weekly" &&
+                  window.id === antigravityWeeklyId),
         )
       : undefined;
   if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
@@ -676,6 +738,77 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
   };
 }
 
+function accountPoolMembers(
+  account: LimitAccount,
+  now: number,
+  sessionLabels: ReadonlyMap<string, string>,
+): LimitPoolMember[] {
+  const members = account.limits.windows.map((reported) => poolMember(account, reported, now));
+  if (account.driver !== "antigravity") return members;
+
+  const existingIds = new Set(account.limits.windows.map((window) => window.id));
+  const hasAnySession = account.limits.windows.some((window) => window.kind === "session");
+  for (const spentWeekly of account.limits.windows) {
+    if (spentWeekly.kind !== "weekly" || spentWeekly.usedPercent < 100) {
+      continue;
+    }
+    let sessionId: string;
+    let legacyId: string | null;
+    if (spentWeekly.id.endsWith("-weekly")) {
+      const prefix = spentWeekly.id.slice(0, -"-weekly".length);
+      sessionId = `${prefix}-5h`;
+      legacyId = `${prefix}-quota`;
+    } else if (spentWeekly.id.endsWith(MAGPIE_ANTIGRAVITY_WEEKLY_SUFFIX)) {
+      const prefix = spentWeekly.id.slice(0, -MAGPIE_ANTIGRAVITY_WEEKLY_SUFFIX.length);
+      sessionId = `${prefix}${MAGPIE_ANTIGRAVITY_SESSION_SUFFIX}`;
+      legacyId = null;
+    } else {
+      continue;
+    }
+    if (existingIds.has(sessionId) || (legacyId !== null && existingIds.has(legacyId))) continue;
+    if (!sessionLabels.has(sessionId) && !hasAnySession) continue;
+
+    const weeklyReset = resetMillis(spentWeekly);
+    const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
+    const hasFreshWeeklyReset = weeklyReset !== null && weeklyReset > cutoff;
+    const resetsAt = hasFreshWeeklyReset ? spentWeekly.resetsAt : undefined;
+    const refillPercent = hasFreshWeeklyReset ? 100 : 0;
+    members.push({
+      account,
+      window: {
+        id: sessionId,
+        kind: "session",
+        label: antigravitySuppressedSessionLabel(spentWeekly, sessionLabels, sessionId),
+        usedPercent: 100,
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+      },
+      refillPercent,
+    });
+  }
+  return members;
+}
+
+export function effectiveUsageWindowsForAccount(
+  driver: LimitAccount["driver"],
+  limits: LimitAccount["limits"],
+  now: number,
+): readonly ServerProviderUsageWindow[] {
+  if (driver !== "antigravity") return limits.windows;
+  const account: LimitAccount = {
+    key: "",
+    driver,
+    displayName: null,
+    email: undefined,
+    plan: undefined,
+    accentColor: undefined,
+    environments: [],
+    sourceLabel: null,
+    redeem: null,
+    limits,
+  };
+  return accountPoolMembers(account, now, new Map()).map((member) => member.window);
+}
+
 /** Neumaier compensated summation. */
 function compensatedSum(values: readonly number[]): number {
   let sum = 0;
@@ -688,14 +821,17 @@ function compensatedSum(values: readonly number[]): number {
   return sum + correction;
 }
 
-function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
+function poolWindows(
+  accounts: readonly LimitAccount[],
+  now: number,
+  expandedByAccount: ReadonlyMap<LimitAccount, readonly LimitPoolMember[]>,
+): readonly LimitPoolWindow[] {
   const byKey = new Map<string, LimitPoolMember[]>();
   for (const account of accounts) {
-    for (const reported of account.limits.windows) {
-      const member = poolMember(account, reported, now);
+    for (const member of expandedByAccount.get(account) ?? []) {
       const { window } = member;
       const pooled = poolKey(account.driver, window);
-      const key = byKey.get(pooled)?.some((member) => member.account === account)
+      const key = byKey.get(pooled)?.some((existing) => existing.account === account)
         ? `${window.kind}:${window.id}`
         : pooled;
       const list = byKey.get(key);

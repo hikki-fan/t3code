@@ -23,7 +23,7 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
 });
 export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);
-export const getComposerQuota = createComposerQuotaCommand(connectionAtomRuntime);
+export const queryThreadComposerQuota = createComposerQuotaCommand(connectionAtomRuntime);
 export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,

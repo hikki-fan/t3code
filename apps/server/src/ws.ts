@@ -273,6 +273,8 @@ import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as ComposerQuota from "./usage/ComposerQuota.ts";
+import { localMagpieConfigDir, readMagpieThreadQuota } from "./usage/MagpieThreadQuota.ts";
+import { classifyComposerQuotaProvider, findProvider } from "@t3tools/shared/composerQuota";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -1605,6 +1607,30 @@ export const layerWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const resolveMagpieThreadIdentity = Effect.fnUntraced(function* (
+        input: {
+          readonly threadId: ThreadId;
+          readonly instanceId?: ServerProvider["instanceId"] | undefined;
+        },
+        providers: readonly ServerProvider[],
+        sources: Parameters<typeof classifyComposerQuotaProvider>[1],
+      ) {
+        const projection = yield* threadManagement
+          .getThreadRecords(input.threadId, ["providerThreads"])
+          .pipe(Effect.option);
+        if (Option.isNone(projection)) return undefined;
+        const { thread, providerThreads } = projection.value;
+        const record = ComposerQuota.selectMagpieThreadRecord(
+          providerThreads,
+          thread.activeProviderThreadId,
+          input.instanceId,
+        );
+        const provider = findProvider(providers, record?.providerInstanceId);
+        const classification = classifyComposerQuotaProvider(provider, sources);
+        return classification === "magpie" || classification === "bridge"
+          ? ComposerQuota.magpieThreadIdentity(record, provider)
+          : undefined;
+      });
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -3015,12 +3041,37 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
-        [WS_METHODS.serverGetComposerQuota]: (input) =>
-          Effect.gen(function* () {
-            const providers = yield* providerRegistry.getProviders;
-            const sources = yield* usageLimitSources.current;
-            return yield* ComposerQuota.resolveComposerQuota(input, providers, sources);
-          }),
+        [WS_METHODS.serverGetComposerQuota]: Effect.fn("Ws.getComposerQuota")(function* (input) {
+          const providers = yield* providerRegistry.getProviders;
+          const sources = yield* usageLimitSources.current;
+          const provider = findProvider(providers, input.instanceId);
+          const classification = classifyComposerQuotaProvider(provider, sources);
+          const identity =
+            input.threadId && (classification === "magpie" || classification === "bridge")
+              ? yield* resolveMagpieThreadIdentity(
+                  { threadId: input.threadId, instanceId: input.instanceId },
+                  providers,
+                  sources,
+                )
+              : undefined;
+          return yield* ComposerQuota.resolveComposerQuota(input, provider, sources, identity);
+        }),
+        [WS_METHODS.serverGetMagpieThreadQuota]: Effect.fnUntraced(function* (input) {
+          const providers = yield* providerRegistry.getProviders;
+          const sources = yield* usageLimitSources.current;
+          const identity = yield* resolveMagpieThreadIdentity(input, providers, sources);
+          return {
+            quota: identity
+              ? yield* Effect.promise(() =>
+                  readMagpieThreadQuota(
+                    localMagpieConfigDir(),
+                    identity.session,
+                    identity.provider,
+                  ),
+                )
+              : null,
+          };
+        }),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),

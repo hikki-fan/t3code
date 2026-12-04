@@ -426,6 +426,7 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
+import { ServerProviderUsageWindow } from "./providerUsageLimits.ts";
 import { ComposerQuotaInput, ComposerQuotaResult } from "./composerQuota.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
@@ -661,6 +662,7 @@ export const WS_METHODS = {
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetMagpieThreadQuota: "server.getMagpieThreadQuota",
   serverGetComposerQuota: "server.getComposerQuota",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
@@ -1278,6 +1280,24 @@ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
   payload: UsageSummaryInput,
   success: UsageSummary,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetMagpieThreadQuotaRpc = Rpc.make(WS_METHODS.serverGetMagpieThreadQuota, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    instanceId: Schema.optional(ProviderInstanceId),
+  }),
+  success: Schema.Struct({
+    quota: Schema.NullOr(
+      Schema.Struct({
+        account: Schema.String,
+        checkedAt: IsoDateTime,
+        routedAt: IsoDateTime,
+        windows: Schema.Array(ServerProviderUsageWindow),
+      }),
+    ),
+  }),
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerGetComposerQuotaRpc = Rpc.make(WS_METHODS.serverGetComposerQuota, {
@@ -2699,6 +2719,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetComposerQuotaRpc,
+  WsServerGetMagpieThreadQuotaRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

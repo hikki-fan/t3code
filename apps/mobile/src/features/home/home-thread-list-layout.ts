@@ -1,9 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopedProjectKey } from "../../lib/scopedEntities";
-import {
-  threadListV2ListItemsAreEqual,
-  type ThreadListV2ListItem,
-} from "../threads/threadListV2";
+import { threadListV2ListItemsAreEqual, type ThreadListV2ListItem } from "../threads/threadListV2";
 import type { HomeProjectScope } from "./homeThreadList";
 
 export type HomeThreadListLayout = "flat" | "grouped";
@@ -41,7 +38,12 @@ export function homeThreadListItemsAreEqual(
       previous.title === item.title &&
       previous.count === item.count &&
       previous.expanded === item.expanded &&
-      previous.representative === item.representative
+      previous.representative === item.representative &&
+      (previous.fallbackProjects === item.fallbackProjects ||
+        (previous.fallbackProjects.length === item.fallbackProjects.length &&
+          previous.fallbackProjects.every(
+            (project, index) => project === item.fallbackProjects[index],
+          )))
     );
   }
   if (previous.type === "project-header") {
@@ -63,14 +65,19 @@ export function buildHomeThreadListItems(input: {
     return input.items;
   }
 
-  const { prefix, toGroup } = splitPinnedAndGroupableItems(input.items);
-  const groups = groupItemsByProjectScope(toGroup, input.scopes, input.ungroupedTitle);
+  const { prefix, active, suffix } = splitPinnedAndGroupableItems(input.items);
+  const groups = groupItemsByProjectScope(active, input.scopes, input.ungroupedTitle);
   const searching = input.searchQuery.trim().length > 0;
-  const hideRedundantHeader = input.selectedProjectKey !== null && groups.length === 1;
+  const hideRedundantHeader =
+    input.selectedProjectKey !== null &&
+    input.selectedProjectKey !== UNGROUPED_PROJECT_SCOPE_KEY &&
+    groups.length === 1 &&
+    groups[0]?.scopeKey === input.selectedProjectKey;
   const grouped: HomeThreadListItem[] = [];
 
   for (const group of groups) {
-    const expanded = searching || hideRedundantHeader || !input.collapsedProjectKeys.has(group.scopeKey);
+    const expanded =
+      searching || hideRedundantHeader || !input.collapsedProjectKeys.has(group.scopeKey);
     if (!hideRedundantHeader) {
       grouped.push({
         type: "project-header",
@@ -88,41 +95,31 @@ export function buildHomeThreadListItems(input: {
     }
   }
 
-  return withTrailingDividers([...prefix, ...grouped]);
+  return withTrailingDividers([...prefix, ...grouped, ...suffix]);
 }
 
-function splitPinnedAndGroupableItems(items: ReadonlyArray<ThreadListV2ListItem>): {
-  readonly prefix: ThreadListV2ListItem[];
-  readonly toGroup: ThreadListV2ListItem[];
-} {
+function isTrailingShelf(item: ThreadListV2ListItem) {
+  return item.type === "v2-snoozed-shelf" || item.type === "v2-settled-shelf";
+}
+
+function splitPinnedAndGroupableItems(items: ReadonlyArray<ThreadListV2ListItem>) {
   const prefix: ThreadListV2ListItem[] = [];
-  const toGroup: ThreadListV2ListItem[] = [];
+  const active: ThreadListV2ListItem[] = [];
   let index = 0;
   while (index < items.length && items[index]?.type === "v2-pending") {
     prefix.push(items[index]!);
     index += 1;
   }
 
-  let phase: "active" | "working" | "after" = "active";
+  let working = false;
   for (; index < items.length; index += 1) {
     const item = items[index]!;
-    if (item.type === "v2-working-shelf") {
-      phase = "working";
-      prefix.push(item);
-      continue;
-    }
-    if (item.type === "v2-snoozed-shelf" || item.type === "v2-settled-shelf") {
-      phase = "after";
-      continue;
-    }
-    if (phase === "working") {
-      prefix.push(item);
-    } else {
-      toGroup.push(item);
-    }
+    if (isTrailingShelf(item)) break;
+    if (item.type === "v2-working-shelf") working = true;
+    (working ? prefix : active).push(item);
   }
 
-  return { prefix, toGroup };
+  return { prefix, active, suffix: items.slice(index) };
 }
 
 interface ProjectGroupBucket {
@@ -210,7 +207,7 @@ export function homeThreadListHideProjectTitleKeys(
       hiding = true;
       continue;
     }
-    if (item.type === "v2-working-shelf") {
+    if (item.type === "v2-working-shelf" || isTrailingShelf(item)) {
       hiding = false;
       continue;
     }

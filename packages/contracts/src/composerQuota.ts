@@ -29,6 +29,7 @@ export const ComposerQuotaInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   instanceId: ProviderInstanceId,
   model: Schema.optional(Schema.String),
+  /** @deprecated Ignored by the server; use the thread’s stored provider reference. */
   providerSessionId: Schema.optional(TrimmedNonEmptyString),
 });
 export type ComposerQuotaInput = typeof ComposerQuotaInput.Type;
@@ -40,5 +41,6 @@ export const ComposerQuotaResult = Schema.Struct({
   account: Schema.optional(ComposerQuotaAccount),
   windows: Schema.Array(ServerProviderUsageWindow),
   checkedAt: Schema.optional(IsoDateTime),
+  routedAt: Schema.optional(IsoDateTime),
 });
 export type ComposerQuotaResult = typeof ComposerQuotaResult.Type;

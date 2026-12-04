@@ -485,18 +485,39 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
-  const [quotaDetailOpen, setQuotaDetailOpen] = useState(false);
+  const quotaDetailKey = JSON.stringify([
+    props.environmentId,
+    props.selectedThread.id,
+    props.isDraft,
+    currentModelSelection.instanceId,
+    currentModelSelection.model,
+  ]);
+  const [openQuotaDetailKey, setOpenQuotaDetailKey] = useState<string | null>(null);
+  const quotaDetailOpen = openQuotaDetailKey === quotaDetailKey;
   const composerQuota = useComposerQuota({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
-    isDraft: props.isDraft,
+    isDraft: props.isDraft === true,
     instanceId: currentModelSelection.instanceId,
     model: currentModelSelection.model,
     providers: props.serverConfig?.providers ?? [],
     sources: props.serverConfig?.usageLimitSources ?? [],
+    connected: props.connectionState === "connected",
+    configReady: props.serverConfig != null,
     composerQuotaSupported: props.serverConfig?.environment.capabilities.composerQuota === true,
+    latestRunMarker: JSON.stringify([
+      props.selectedThread.activeProviderThreadId,
+      props.selectedThread.latestRun?.runId,
+      props.selectedThread.latestRun?.status,
+      props.selectedThread.latestRun?.startedAt,
+      props.selectedThread.latestRun?.completedAt,
+    ]),
     detailOpen: quotaDetailOpen,
   });
+  const quotaHidden = composerQuota.view.phase === "hidden";
+  if (openQuotaDetailKey !== null && (!quotaDetailOpen || quotaHidden)) {
+    setOpenQuotaDetailKey(null);
+  }
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
@@ -1084,11 +1105,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
-                  <ComposerQuotaChip
-                    view={composerQuota.view}
-                    size={usesLargeControls ? "large" : "regular"}
-                    onPress={() => setQuotaDetailOpen(true)}
-                  />
+                  {!quotaHidden ? (
+                    <ComposerQuotaChip
+                      view={composerQuota.view}
+                      size={usesLargeControls ? "large" : "regular"}
+                      onPress={() => setOpenQuotaDetailKey(quotaDetailKey)}
+                    />
+                  ) : null}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction
@@ -1210,10 +1233,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
-      {quotaDetailOpen ? (
+      {quotaDetailOpen && !quotaHidden ? (
         <ComposerQuotaSheet
+          visible={quotaDetailOpen}
           view={composerQuota.view}
-          onClose={() => setQuotaDetailOpen(false)}
+          onClose={() => setOpenQuotaDetailKey(null)}
         />
       ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
