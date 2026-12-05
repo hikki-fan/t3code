@@ -297,6 +297,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly onExpectedFailure?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
   ) => Effect.Effect<void, never, never>;
+  /** Runs when the inner subscription stream ends cleanly without failing or being interrupted. */
+  readonly onComplete?: (session: RpcSession) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
   /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
@@ -384,7 +386,14 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           }),
                         ),
                       );
-                      return stream.pipe(Stream.ensuring(completeObservation));
+                      const completedStream =
+                        options?.onComplete === undefined
+                          ? stream
+                          : Stream.concat(
+                              stream,
+                              Stream.fromEffect(options.onComplete(session)).pipe(Stream.drain),
+                            );
+                      return completedStream.pipe(Stream.ensuring(completeObservation));
                     }),
                   ).pipe(
                     Stream.tapCause((cause) =>
@@ -487,6 +496,14 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       // Closing an RpcClient (e.g. a failed opening route) fails its open streams
                       // with an interrupt. Park until the next session rather than end for good.
                       if (Cause.hasInterruptsOnly(cause)) {
+                        // A single thread request can be interrupted while the session stays
+                        // connected. Retry only this view; switchMap or unmount cancels the timer.
+                        if (tag === ORCHESTRATION_V2_WS_METHODS.subscribeThread) {
+                          return retryAfter(
+                            options?.retryExpectedFailureAfter ?? STREAM_FAILURE_RETRY_DELAY,
+                            streamFailureRetries++,
+                          );
+                        }
                         return Stream.empty;
                       }
                       return Stream.failCause(cause);
