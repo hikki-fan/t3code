@@ -1,3 +1,19 @@
+import { secondTick } from "@t3tools/client-runtime/clock";
+import { Atom } from "effect/reactivity";
+import { ANTIGRAVITY_DEFAULT_MODEL, isManagedDriverAllowed } from "@t3tools/contracts";
+import {
+  rankExplicitSwitchCandidates,
+  deriveInstanceCooldownState,
+} from "@t3tools/shared/providerFailurePresentation";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { useExplicitThreadSwitch } from "./chat/useExplicitThreadSwitch";
+import {
+  ComposerCooldown,
+  ExplicitSwitchButtons,
+  ProviderFailureDetails,
+} from "./chat/ProviderFailureDetails";
+import { getAppModelOptionsForInstance } from "../modelSelection";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -19,6 +35,7 @@ import {
   isDetailBehindShell,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
+  getStartedThreadModelChangeBlockReason,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
@@ -248,11 +265,14 @@ import {
 } from "~/lib/sideChatPane";
 import {
   NO_PROVIDER_MODEL_SELECTION,
+  isProviderInstancePickerReady,
   providerInstanceEntriesFor,
   resolveProjectDefaultProviderModelSelection,
   shouldShowInstanceBadge,
 } from "../providerInstances";
 import {
+  getClientSettings,
+  mergeEnvironmentSettings,
   useClientSettings,
   useClientSettingsHydrated,
   useEnvironmentSettings,
@@ -555,6 +575,8 @@ function createPromptHistoryReader(input: {
   };
 }
 
+const noProviderFailureAtom = Atom.make(null);
+
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -627,6 +649,14 @@ export default function ChatView(props: ChatViewProps) {
     shellExists: serverThreadShell !== null,
     waitForShell: draftThread !== null,
   });
+  const providerFailure = useAtomValue(
+    routeThreadDetailRef === null
+      ? noProviderFailureAtom
+      : environmentThreadDetails.threadFailurePresentationAtom(routeThreadDetailRef),
+  );
+  const observedProviderFailures = useAtomValue(
+    environmentThreadDetails.observedProviderFailuresAtom(environmentId),
+  );
   const serverThreadProjection = useQuietThreadProjection(routeThreadDetailRef);
   const serverProjection = serverThreadProjection?.projection ?? null;
   // Only the shell-less fallback needs these; with a shell, the shell carries them.
@@ -1571,8 +1601,8 @@ export default function ChatView(props: ChatViewProps) {
     entries: providerInstanceEntries,
     candidateInstanceIds: [
       selectedProviderByThreadId,
-      activeRuntime?.providerInstanceId,
       activeThreadModelInstanceId,
+      activeRuntime?.providerInstanceId,
       activeProjectDefaultModelSelection?.instanceId,
     ],
     lockedProvider,
@@ -2903,6 +2933,115 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const latestExecuted = latestExecutedRun(serverProjection?.runs ?? []);
+  const switchCandidates = (currentSelection: ModelSelection, nowMs: number, live = false) => {
+    const liveConfig = live
+      ? appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))
+      : null;
+    const providers = live
+      ? resolveProvidersForCwd(liveConfig?.providers ?? EMPTY_PROVIDERS, gitCwd)
+      : providerStatuses;
+    const candidateSettings = liveConfig
+      ? mergeEnvironmentSettings(liveConfig.settings, getClientSettings())
+      : settings;
+    const entries = live
+      ? providerInstanceEntriesFor(providers, candidateSettings, activeProject?.id ?? null)
+      : providerInstanceEntries;
+    const supportsHandoff =
+      live && isServerThread
+        ? threadSupportsProviderHandoff(
+            appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(routeThreadRef))
+              ?.projection,
+          )
+        : supportsProviderSwitchingViaHandoff;
+    return rankExplicitSwitchCandidates({
+      environmentId,
+      options: entries.flatMap((entry) => {
+        if (
+          !isProviderInstancePickerReady(entry) ||
+          !isManagedDriverAllowed((liveConfig ?? serverConfig)?.managedPolicy, entry.driverKind)
+        )
+          return [];
+        return getAppModelOptionsForInstance(candidateSettings, entry)
+          .filter(
+            (option) =>
+              !option.isUnavailable &&
+              !(entry.driverKind === "antigravity" && option.slug === ANTIGRAVITY_DEFAULT_MODEL) &&
+              (!activeThread ||
+                !getStartedThreadModelChangeBlockReason({
+                  hasStartedSession: activeRuntime !== null,
+                  supportsProviderSwitchingViaHandoff: supportsHandoff,
+                  currentModelSelection: activeThread.modelSelection,
+                  currentProviderInstanceId: activeRuntime?.providerInstanceId ?? null,
+                  nextModelSelection: { instanceId: entry.instanceId, model: option.slug },
+                })),
+          )
+          .map((option) => ({
+            selection: { instanceId: entry.instanceId, model: option.slug },
+            label: option.name,
+          }));
+      }),
+      currentSelection,
+      providers,
+      observedFailures: live
+        ? appAtomRegistry.get(environmentThreadDetails.observedProviderFailuresAtom(environmentId))
+        : observedProviderFailures,
+      canSwitchProvider: isLocalDraftThread || supportsHandoff,
+      allowModelChange: (isLocalDraftThread || isServerThread) && multipleModelSelections === null,
+      nowMs,
+    });
+  };
+  const explicitSwitch = useExplicitThreadSwitch({
+    ref: routeThreadRef,
+    draftTarget: isLocalDraftThread ? composerDraftTarget : null,
+    canOperate: canOperateThread,
+    connected: activeEnvironment?.connection.phase === "connected",
+    editing: queuedRunEdit.isEditing,
+    readEditing: queuedRunEdit.readEditing,
+    failedRunId: latestExecuted?.id,
+    busy:
+      isSendBusy ||
+      isWorking ||
+      backgroundSubmissionPending ||
+      isRevertingCheckpoint ||
+      threadDetailLoading,
+    readSendInFlight: () => sendInFlightRef.current,
+    validateTarget: (selection) => {
+      const liveSelection =
+        composerRef.current?.getSendContext().selectedModelSelection ?? pendingHandoffSelection;
+      return (
+        liveSelection !== undefined &&
+        switchCandidates(liveSelection, secondTick.getSnapshot(), true).some((candidate) =>
+          modelSelectionsEqual(candidate.selection, selection),
+        )
+      );
+    },
+  });
+  const failureSwitchButtons = (currentSelection: ModelSelection, openPicker?: () => void) => (
+    <ExplicitSwitchButtons
+      {...explicitSwitch}
+      candidates={switchCandidates(currentSelection, secondTick.getSnapshot())}
+      handoffSource={latestExecuted?.status === "failed" ? latestExecuted.providerInstanceId : null}
+      onOpenPicker={openPicker}
+    />
+  );
+  const providerFailureDetails =
+    providerFailure !== null ? (
+      <ProviderFailureDetails
+        failure={providerFailure}
+        instanceName={
+          providerStatuses.find(({ instanceId }) => instanceId === providerFailure.instanceId)
+            ?.displayName ?? providerFailure.instanceId
+        }
+        actions={
+          pendingHandoffSelection
+            ? failureSwitchButtons(pendingHandoffSelection, () =>
+                composerRef.current?.openModelPicker(),
+              )
+            : null
+        }
+      />
+    ) : null;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -2915,6 +3054,7 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          failureDetails: providerFailureDetails,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3822,6 +3962,11 @@ export default function ChatView(props: ChatViewProps) {
               threadErrorCode={
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
+              failureDetails={
+                limitRecoveryRun === null && threadErrorIsServerRuntimeError
+                  ? providerFailureDetails
+                  : null
+              }
               threadErrorBannerKey={threadErrorBannerKey}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
@@ -4134,6 +4279,23 @@ export default function ChatView(props: ChatViewProps) {
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection
                                 }
+                                renderProviderCooldown={(selection, openPicker) => {
+                                  const cooldown = deriveInstanceCooldownState({
+                                    environmentId,
+                                    modelSelection: selection,
+                                    providerInstance: providerStatuses.find(
+                                      ({ instanceId }) => instanceId === selection.instanceId,
+                                    ),
+                                    observedFailures: observedProviderFailures,
+                                    nowMs: secondTick.getSnapshot(),
+                                  });
+                                  return cooldown.phase === "cooldown" ? (
+                                    <ComposerCooldown
+                                      cooldown={cooldown}
+                                      actions={failureSwitchButtons(selection, openPicker)}
+                                    />
+                                  ) : null;
+                                }}
                                 activeThreadModelSelection={activeThread?.modelSelection}
                                 activeProjectId={activeProject?.id ?? null}
                                 projectName={activeProject?.title}

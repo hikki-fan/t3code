@@ -4,7 +4,15 @@ import {
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
   type ScopedThreadRef,
+  type EnvironmentId,
 } from "@t3tools/contracts";
+import {
+  deriveThreadFailurePresentation,
+  type ObservedProviderFailure,
+  type ProviderFailurePresentation,
+} from "@t3tools/shared/providerFailurePresentation";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -314,6 +322,123 @@ export function createEnvironmentThreadDetailAtoms<E>(
       previousValue = projection === null ? null : { environmentId: ref.environmentId, projection };
       return previousValue;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread:${key}`));
+  });
+
+  const cooldownIndexAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<{
+      readonly failures: readonly ObservedProviderFailure[];
+      readonly successes: ReadonlyMap<string, number>;
+    }>({ failures: [], successes: new Map() }).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-provider-cooldowns:${environmentId}`),
+    ),
+  );
+  const observedProviderFailuresAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(cooldownIndexAtom(environmentId)).failures),
+  );
+
+  const failurePresentationAtomFamily = Atom.family((key: string) => {
+    const { environmentId } = parseThreadKey(key);
+    const index = cooldownIndexAtom(environmentId);
+    let previousRuns: OrchestrationV2ThreadProjection["runs"] | undefined;
+    let previousItems: OrchestrationV2ThreadProjection["turnItems"] | undefined;
+    let previousSessions: OrchestrationV2ThreadProjection["providerSessions"] | undefined;
+    let latest: ReturnType<typeof latestExecutedRun> = null;
+    let value: ProviderFailurePresentation | null = null;
+    return Atom.make((get) => {
+      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      if (projection === null) return null;
+      if (projection.runs !== previousRuns) {
+        previousRuns = projection.runs;
+        latest = latestExecutedRun(projection.runs);
+        previousItems = undefined;
+        if (latest?.status === "completed" && latest.completedAt !== null) {
+          const completedAt = DateTime.toEpochMillis(latest.completedAt);
+          const instanceId = latest.providerInstanceId;
+          const model = latest.modelSelection.model.toLowerCase();
+          const current = get.once(index);
+          const successes = new Map(current.successes);
+          for (const id of [instanceId, `${instanceId}\u0000${model}`]) {
+            if ((successes.get(id) ?? -Infinity) < completedAt) successes.set(id, completedAt);
+          }
+          const failures = current.failures.filter(
+            (entry) =>
+              entry.instanceId !== instanceId ||
+              entry.observedAtMs >= completedAt ||
+              (entry.scope === "model" && entry.model.toLowerCase() !== model),
+          );
+          if (
+            failures.length !== current.failures.length ||
+            [...successes].some(([id, time]) => current.successes.get(id) !== time)
+          ) {
+            get.set(index, {
+              failures: failures.length === current.failures.length ? current.failures : failures,
+              successes,
+            });
+          }
+        }
+      }
+      if (latest?.status !== "failed") return null;
+      if (
+        projection.turnItems === previousItems &&
+        projection.providerSessions === previousSessions
+      )
+        return value;
+      previousItems = projection.turnItems;
+      previousSessions = projection.providerSessions;
+      value = deriveThreadFailurePresentation({
+        runs: projection.runs,
+        turnItems: projection.turnItems,
+        sessionError:
+          projection.providerSessions.findLast(
+            (session) => session.providerInstanceId === latest?.providerInstanceId,
+          )?.lastError ?? null,
+      });
+      if (
+        value !== null &&
+        value.scope !== "unknown" &&
+        !(value.kind === "rate_limited" && value.resetAtMs === null) &&
+        !(value.reportedDurationMs === 0 && value.resetAtMs === null) &&
+        (value.resetAtMs === null || value.resetAtMs > value.observedAtMs)
+      ) {
+        const entry: ObservedProviderFailure = {
+          environmentId,
+          instanceId: value.instanceId,
+          scope: value.scope,
+          model: value.model,
+          runId: value.runId,
+          reason: value.kind,
+          observedAtMs: value.observedAtMs,
+          estimatedResetAtMs: value.resetAtMs,
+          reportedDurationMs: value.reportedDurationMs,
+        };
+        const current = get.once(index);
+        const modelKey = `${entry.instanceId}\u0000${entry.model.toLowerCase()}`;
+        const success = current.successes.get(
+          entry.scope === "instance" ? entry.instanceId : modelKey,
+        );
+        const matching = (other: ObservedProviderFailure) =>
+          other.instanceId === entry.instanceId &&
+          other.scope === entry.scope &&
+          (entry.scope === "instance" || other.model.toLowerCase() === entry.model.toLowerCase());
+        const existing = current.failures.find(matching);
+        if (
+          (success ?? -Infinity) <= entry.observedAtMs &&
+          (existing === undefined ||
+            existing.observedAtMs < entry.observedAtMs ||
+            (existing.runId === entry.runId &&
+              (existing.reason !== entry.reason ||
+                existing.estimatedResetAtMs !== entry.estimatedResetAtMs ||
+                existing.reportedDurationMs !== entry.reportedDurationMs)))
+        ) {
+          get.set(index, {
+            ...current,
+            failures: [...current.failures.filter((other) => !matching(other)), entry],
+          });
+        }
+      }
+      return value;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-provider-failure:${key}`));
   });
 
   // Streamed assistant and reasoning text replaces an item several times a
@@ -653,6 +778,9 @@ export function createEnvironmentThreadDetailAtoms<E>(
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
+    threadFailurePresentationAtom: (ref: ScopedThreadRef) =>
+      failurePresentationAtomFamily(threadKey(ref)),
+    observedProviderFailuresAtom,
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
     visibleTurnItemsAtom: (ref: ScopedThreadRef) => visibleTurnItemsAtomFamily(threadKey(ref)),

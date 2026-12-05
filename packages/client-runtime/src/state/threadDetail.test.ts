@@ -592,3 +592,78 @@ describe("deriveWorkspaceMutationId", () => {
     );
   });
 });
+
+it("observes complete notice text per environment and clears it after a newer same-scope success", () => {
+  const environmentId = EnvironmentId.make("observed-environment");
+  const otherEnvironmentId = EnvironmentId.make("other-environment");
+  const ref = { environmentId, threadId: v2ThreadId };
+  const rootNodeId = NodeId.make("failure-node");
+  const run: OrchestrationV2Run = {
+    id: assistant.runId!,
+    threadId: ref.threadId,
+    ordinal: 1,
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    modelSelection: v2Projection.thread.modelSelection,
+    providerThreadId: null,
+    userMessageId: MessageId.make("user"),
+    rootNodeId,
+    activeAttemptId: null,
+    status: "failed",
+    requestedAt: v2Now,
+    startedAt: v2Now,
+    completedAt: v2Now,
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+  const error: OrchestrationV2TurnItem = {
+    ...assistant,
+    id: TurnItemId.make("failure"),
+    ordinal: 2,
+    type: "error",
+    nodeId: rootNodeId,
+    status: "failed",
+    failure: { class: "provider_error", message: "Provider stopped.", code: null, retryable: null },
+  };
+  const notice: OrchestrationV2TurnItem = {
+    ...assistant,
+    text: "⚠ Individual quota reached. Resets in 1h.",
+    streaming: false,
+    status: "completed",
+  };
+  const initial = { ...v2Projection, runs: [run], turnItems: [error], visibleTurnItems: [] };
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const source = Atom.make(state(initial));
+  const details = createEnvironmentThreadDetailAtoms(() => source);
+  const registry = AtomRegistry.make();
+  const diagnosis = details.threadFailurePresentationAtom(ref);
+  const cooldowns = details.observedProviderFailuresAtom(environmentId);
+  registry.mount(diagnosis);
+  registry.mount(cooldowns);
+  expect(registry.get(diagnosis)?.kind).toBe("provider_error");
+  const withNotice = { ...initial, turnItems: [error, notice] };
+  registry.set(source, state(withNotice));
+  expect(registry.get(diagnosis)?.kind).toBe("individual_quota");
+  expect(registry.get(cooldowns)).toMatchObject([
+    { environmentId, runId: run.id, reason: "individual_quota" },
+  ]);
+  expect(registry.get(details.observedProviderFailuresAtom(otherEnvironmentId))).toEqual([]);
+
+  const next = { ...run, id: RunId.make("next-run"), ordinal: 2 };
+  registry.set(
+    source,
+    state({ ...withNotice, runs: [run, { ...next, status: "running", completedAt: null }] }),
+  );
+  expect(registry.get(diagnosis)).toBeNull();
+  expect(registry.get(cooldowns)).toHaveLength(1);
+  registry.set(
+    source,
+    state({ ...withNotice, runs: [run, { ...next, status: "completed", completedAt: later }] }),
+  );
+  expect(registry.get(diagnosis)).toBeNull();
+  expect(registry.get(cooldowns)).toEqual([]);
+  registry.set(source, state(withNotice));
+  expect(registry.get(diagnosis)?.kind).toBe("individual_quota");
+  expect(registry.get(cooldowns)).toEqual([]);
+  registry.dispose();
+});

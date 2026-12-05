@@ -1,3 +1,8 @@
+import { secondTick } from "@t3tools/client-runtime/clock";
+import {
+  deriveInstanceCooldownState,
+  type ObservedProviderFailure,
+} from "@t3tools/shared/providerFailurePresentation";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -152,6 +157,8 @@ export interface ThreadComposerProps {
   readonly environmentLabel: string | null;
   readonly selectedThread: EnvironmentThreadShell;
   readonly reportedModelSelection?: ModelSelection | null;
+  readonly observedProviderFailures?: readonly ObservedProviderFailure[];
+  readonly renderQuotaSwitchActions?: (openPicker: () => void) => ReactNode;
   readonly hasCompactableConversation: boolean;
   /** Set while the next send compacts the thread first. */
   readonly compactBeforeSend?: {
@@ -417,7 +424,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
-      Date.now(),
+      secondTick.getSnapshot(),
       currentModelSelection.model,
     );
     onShowUsageLimits(report);
@@ -514,7 +521,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ]),
     detailOpen: quotaDetailOpen,
   });
-  const quotaHidden = composerQuota.view.phase === "hidden";
+  const readyQuota = composerQuota.view.phase === "ready" ? composerQuota.view.snapshot : null;
+  const cooldown = deriveInstanceCooldownState({
+    environmentId: props.environmentId,
+    modelSelection: currentModelSelection,
+    providerInstance: selectedProviderStatus ?? undefined,
+    usageSnapshot:
+      readyQuota?.checkedAt && readyQuota.source === "magpie"
+        ? { checkedAt: readyQuota.checkedAt, windows: readyQuota.windows }
+        : undefined,
+    observedFailures: props.observedProviderFailures,
+    nowMs: secondTick.getSnapshot(),
+  });
+  const quotaHidden = composerQuota.view.phase === "hidden" && cooldown.phase !== "cooldown";
   if (openQuotaDetailKey !== null && (!quotaDetailOpen || quotaHidden)) {
     setOpenQuotaDetailKey(null);
   }
@@ -1108,6 +1127,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {!quotaHidden ? (
                     <ComposerQuotaChip
                       view={composerQuota.view}
+                      cooldown={cooldown}
                       size={usesLargeControls ? "large" : "regular"}
                       onPress={() => setOpenQuotaDetailKey(quotaDetailKey)}
                     />
@@ -1237,6 +1257,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <ComposerQuotaSheet
           visible={quotaDetailOpen}
           view={composerQuota.view}
+          cooldown={cooldown}
+          switchActions={
+            cooldown.phase === "cooldown"
+              ? props.renderQuotaSwitchActions?.(() => {
+                  setOpenQuotaDetailKey(null);
+                  openSettings();
+                })
+              : null
+          }
           onClose={() => setOpenQuotaDetailKey(null)}
         />
       ) : null}

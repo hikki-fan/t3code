@@ -1,3 +1,5 @@
+import type { InstanceCooldownPresentation } from "@t3tools/shared/providerFailurePresentation";
+import { ProviderCooldownTime } from "./ProviderFailureDetails";
 import type { ComposerQuotaView } from "@t3tools/shared/composerQuota";
 import { compactQuotaParts } from "@t3tools/shared/composerQuota";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
@@ -18,6 +20,8 @@ import { resetLabels } from "../usage/UsageLimitsSection";
 
 export function ComposerQuotaSheet(props: {
   readonly view: ComposerQuotaView;
+  readonly cooldown?: InstanceCooldownPresentation;
+  readonly switchActions?: React.ReactNode;
   readonly visible: boolean;
   readonly onClose: () => void;
 }) {
@@ -26,7 +30,8 @@ export function ComposerQuotaSheet(props: {
   const insets = useSafeAreaInsets();
   const now = useNowMinuteMs(props.visible);
   const { view } = props;
-  if (!props.visible || view.phase === "hidden") return null;
+  const cooldown = props.cooldown?.phase === "cooldown" ? props.cooldown : null;
+  if (!props.visible || (view.phase === "hidden" && cooldown === null)) return null;
   const snapshot = view.phase === "ready" ? view.snapshot : undefined;
   const pool = view.phase === "pooled" ? view.quota : undefined;
   const checkedAt = snapshot?.checkedAt ?? pool?.checkedAt;
@@ -42,6 +47,17 @@ export function ComposerQuotaSheet(props: {
           paddingBottom: Math.max(20, insets.bottom),
         }}
       >
+        {cooldown ? (
+          <View className="gap-1">
+            <Text className="text-base text-foreground">
+              {cooldown.reason === "rate_limited" ? gt`Rate limited` : gt`Quota cooldown`}
+            </Text>
+            <Text className="text-sm text-foreground-muted">
+              <ProviderCooldownTime {...cooldown} />
+            </Text>
+            {props.switchActions}
+          </View>
+        ) : null}
         {account ? (
           <View className="gap-1">
             <Text className="text-xs text-foreground-muted">

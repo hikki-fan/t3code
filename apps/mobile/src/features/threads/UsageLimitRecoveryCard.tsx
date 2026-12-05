@@ -25,9 +25,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  failureDetails,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  failureDetails?: React.ReactNode;
 }) {
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
@@ -181,6 +183,7 @@ export function UsageLimitRecoveryCard({
                     : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
                 : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
+        {failureDetails}
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">

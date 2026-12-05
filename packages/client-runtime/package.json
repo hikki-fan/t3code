@@ -483,6 +483,10 @@
       "types": "./src/state/threadRequests.ts",
       "default": "./src/state/threadRequests.ts"
     },
+    "./state/explicit-thread-switch": {
+      "types": "./src/state/explicitThreadSwitch.ts",
+      "import": "./src/state/explicitThreadSwitch.ts"
+    },
     "./state/thread-workflows": {
       "types": "./src/state/threadWorkflows.ts",
       "default": "./src/state/threadWorkflows.ts"

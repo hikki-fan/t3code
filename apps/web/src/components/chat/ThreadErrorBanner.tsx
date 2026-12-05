@@ -84,8 +84,10 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss,
   errorClass,
   errorCode,
+  failureDetails,
 }: {
   error: string | null;
+  failureDetails?: React.ReactNode;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
   onDismiss?: () => void;
@@ -116,8 +118,11 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               ) : null}
             </div>
           ) : (
-            <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            (failureDetails ?? (
+              <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            ))
           )}
+          {chatGptLimit ? failureDetails : null}
         </AlertDescription>
         {(chatGptLimit || onDismiss) && (
           <AlertAction>

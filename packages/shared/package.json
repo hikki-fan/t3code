@@ -455,6 +455,10 @@
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
     },
+    "./providerFailurePresentation": {
+      "types": "./src/providerFailurePresentation.ts",
+      "import": "./src/providerFailurePresentation.ts"
+    },
     "./composerQuota": {
       "types": "./src/composerQuota.ts",
       "import": "./src/composerQuota.ts"

@@ -623,6 +623,7 @@ export function useQueuedRunEdit(input: {
 
   return {
     editingRunId: editing?.runId ?? null,
+    readEditing: () => queuedRunEdits.get(editKey) !== null,
     isEditing: editing !== null,
     isSaving,
     draftTarget,

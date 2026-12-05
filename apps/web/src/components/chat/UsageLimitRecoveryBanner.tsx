@@ -27,6 +27,7 @@ import { copyAdminRequest } from "./ThreadErrorBanner";
 type RecoveryProps = {
   runId: RunId;
   errorCode: string | null;
+  failureDetails?: React.ReactNode;
   resetAt: string | null;
   stoppedAt: string;
   settled: boolean;
@@ -119,6 +120,7 @@ export function usageLimitRecoveryBannerItem(
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
       description: resetDescription,
+      children: props.failureDetails,
       actions: recoveryActions,
     };
   }
@@ -134,6 +136,7 @@ export function usageLimitRecoveryBannerItem(
           msg("You've reached your workspace's limit for using your ChatGPT plan in other apps."),
         )
       : resetDescription,
+    children: props.failureDetails,
     actions: (
       <>
         {recoveryActions}

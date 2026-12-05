@@ -1,3 +1,17 @@
+import { secondTick } from "@t3tools/client-runtime/clock";
+import type { ModelSelection } from "@t3tools/contracts";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { rankExplicitSwitchCandidates } from "@t3tools/shared/providerFailurePresentation";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  CHATGPT_USAGE_LIMIT_CODE,
+  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+} from "@t3tools/shared/usageLimits";
+import { buildModelOptions, serverConfigForCwd } from "../../lib/modelOptions";
+import { serverEnvironment } from "../../state/server";
+import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
+import { useExplicitThreadSwitch } from "./useExplicitThreadSwitch";
+import { ExplicitSwitchButtons, ProviderFailureDetails } from "./ProviderFailureDetails";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -418,6 +432,8 @@ const threadVisitTracker = createThreadVisitTracker({
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
+const NO_PROVIDER_FAILURE_ATOM = Atom.make(null);
+
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -540,6 +556,104 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
   });
+  const providerFailure = useAtomValue(
+    props.selectedThreadDetailRef === null
+      ? NO_PROVIDER_FAILURE_ATOM
+      : environmentThreadDetails.threadFailurePresentationAtom(props.selectedThreadDetailRef),
+  );
+  const observedProviderFailures = useAtomValue(
+    environmentThreadDetails.observedProviderFailuresAtom(props.environmentId),
+  );
+  const switchRef = { environmentId: props.environmentId, threadId: props.selectedThread.id };
+  const latestExecuted =
+    props.selectedThreadDetailRef === null
+      ? null
+      : latestExecutedRun(
+          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(switchRef))?.projection
+            .runs ?? [],
+        );
+  const switchCandidates = (selection: ModelSelection, nowMs: number, live = false) => {
+    const config = serverConfigForCwd(
+      live
+        ? appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))
+        : props.serverConfig,
+      props.threadCwd ?? props.projectWorkspaceRoot,
+    );
+    const canSwitch =
+      live && !props.draftMode
+        ? threadAllowsProviderSwitch({
+            thread: appAtomRegistry.get(environmentThreadShells.threadShellAtom(switchRef)),
+            projection: appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(switchRef))
+              ?.projection,
+          })
+        : props.canSwitchThreadProvider;
+    return rankExplicitSwitchCandidates({
+      environmentId: props.environmentId,
+      currentSelection: selection,
+      options: buildModelOptions(
+        config,
+        selection,
+        undefined,
+        props.selectedThread.projectId,
+      ).filter((option) => !option.isHidden && !option.isUnavailable),
+      providers: config?.providers ?? [],
+      observedFailures: live
+        ? appAtomRegistry.get(
+            environmentThreadDetails.observedProviderFailuresAtom(props.environmentId),
+          )
+        : observedProviderFailures,
+      canSwitchProvider: canSwitch,
+      allowModelChange: Boolean(props.draftMode || props.selectedThreadDetailRef),
+      nowMs,
+    });
+  };
+  const explicitSwitch = useExplicitThreadSwitch({
+    ref: switchRef,
+    draftKey: props.draftMode ? props.composerDraftKey : null,
+    canOperate: props.canOperateThread,
+    connected: props.connectionStateLabel === "connected",
+    editing: props.queuedRunEdit !== null,
+    failedRunId: latestExecuted?.id,
+    busy:
+      props.activeThreadBusy ||
+      props.runlessWorkActive === true ||
+      props.dispatchingMessageId !== null ||
+      props.creationState !== null ||
+      props.draftMode?.interactionLocked === true,
+    hasLocalQueue: props.queuedMessages.length > 0,
+    validateTarget: (target) =>
+      switchCandidates(props.selectedThread.modelSelection, secondTick.getSnapshot(), true).some(
+        (candidate) => modelSelectionsEqual(candidate.selection, target),
+      ),
+  });
+  const switchButtons = (openPicker?: () => void) => (
+    <ExplicitSwitchButtons
+      {...explicitSwitch}
+      candidates={switchCandidates(props.selectedThread.modelSelection, secondTick.getSnapshot())}
+      handoffSource={latestExecuted?.status === "failed" ? latestExecuted.providerInstanceId : null}
+      onOpenPicker={openPicker}
+    />
+  );
+  const failureDetails =
+    providerFailure === null ? null : (
+      <ProviderFailureDetails
+        key={providerFailure.runId}
+        failure={providerFailure}
+        instanceName={
+          props.serverConfig?.providers.find(
+            ({ instanceId }) => instanceId === providerFailure.instanceId,
+          )?.displayName ?? providerFailure.instanceId
+        }
+        actions={switchButtons()}
+      />
+    );
+  const runtimeErrorCode = props.selectedThread.runtime?.lastErrorCode;
+  const nativeRecoveryVisible =
+    props.selectedThread.runtime?.status === "failed" &&
+    Boolean(props.selectedThread.latestRun?.runId) &&
+    (props.selectedThread.runtime.lastErrorClass === "usage_limit" ||
+      runtimeErrorCode === CHATGPT_USAGE_LIMIT_CODE ||
+      runtimeErrorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE);
   const composerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
@@ -1789,7 +1903,13 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      failureDetails={nativeRecoveryVisible ? failureDetails : null}
                     />
+                    {!nativeRecoveryVisible && failureDetails ? (
+                      <View className="mx-3 mb-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
+                        {failureDetails}
+                      </View>
+                    ) : null}
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
@@ -1980,6 +2100,8 @@ function ThreadDetailBody(
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
+                        observedProviderFailures={observedProviderFailures}
+                        renderQuotaSwitchActions={switchButtons}
                         editorRef={composerEditorRef}
                         placeholder={
                           props.activePendingApproval

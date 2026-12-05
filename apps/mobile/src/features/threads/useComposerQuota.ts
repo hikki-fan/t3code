@@ -139,36 +139,32 @@ export function useComposerQuota(input: {
     const controller = new AbortController();
     currentRequest.current = controller;
     const seq = ++requestSeqRef.current;
-    let resolution: Resolution;
-    try {
-      const result = await request(
-        {
-          environmentId,
-          input: {
-            threadId,
-            instanceId: provider.instanceId,
-            composerQuotaSupported: input.composerQuotaSupported,
-            ...(model == null ? {} : { model }),
-          },
+    const resolution = await request(
+      {
+        environmentId,
+        input: {
+          threadId,
+          instanceId: provider.instanceId,
+          composerQuotaSupported: input.composerQuotaSupported,
+          ...(model == null ? {} : { model }),
         },
-        { signal: controller.signal },
-      );
-      if (result._tag !== "Success") resolution = { key, phase: "unavailable", reason: "error" };
-      else if (result.value.kind === "missing")
-        resolution = { phase: "fallback", reason: "unsupported" };
-      else if (result.value.kind === "modern") {
-        const quota = result.value.quota;
-        const reason = quota.reason;
-        resolution =
-          quota.source === "magpie" &&
-          quota.status === "unavailable" &&
-          (reason === "unrouted" || reason === "unconfirmed" || reason === "unsupported")
+      },
+      { signal: controller.signal },
+    )
+      .then((result): Resolution => {
+        if (result._tag !== "Success") return { key, phase: "unavailable", reason: "error" };
+        if (result.value.kind === "missing") return { phase: "fallback", reason: "unsupported" };
+        if (result.value.kind === "modern") {
+          const quota = result.value.quota;
+          const reason = quota.reason;
+          return quota.source === "magpie" &&
+            quota.status === "unavailable" &&
+            (reason === "unrouted" || reason === "unconfirmed" || reason === "unsupported")
             ? { phase: "fallback", reason }
             : applyComposerQuotaResult(initial, key, quota);
-      } else if (result.value.quota === null)
-        resolution = { phase: "fallback", reason: "unconfirmed" };
-      else {
+        }
         const quota = result.value.quota;
+        if (quota === null) return { phase: "fallback", reason: "unconfirmed" };
         const windows = windowsForSelectedModel(
           provider.driver,
           model,
@@ -178,7 +174,7 @@ export function useComposerQuota(input: {
             now,
           ),
         );
-        resolution = applyComposerQuotaResult(initial, key, {
+        return applyComposerQuotaResult(initial, key, {
           status: windows.length ? "ready" : "unavailable",
           reason: "none",
           source: "magpie",
@@ -187,12 +183,11 @@ export function useComposerQuota(input: {
           routedAt: quota.routedAt,
           windows,
         });
-      }
-    } catch {
-      resolution = { key, phase: "unavailable", reason: "error" };
-    } finally {
-      if (currentRequest.current === controller) currentRequest.current = null;
-    }
+      })
+      .catch((): Resolution => ({ key, phase: "unavailable", reason: "error" }))
+      .finally(() => {
+        if (currentRequest.current === controller) currentRequest.current = null;
+      });
     commit(requestKey, requestRevision, seq, controller.signal, resolution);
   });
 
@@ -231,7 +226,7 @@ export function useComposerQuota(input: {
     if (!detailOpen || !ready) return;
     let interval: ReturnType<typeof setInterval> | undefined;
     const start = () => {
-      interval ??= setInterval(poll, DETAIL_POLL_MS);
+      if (interval === undefined) interval = setInterval(poll, DETAIL_POLL_MS);
     };
     const stop = () => {
       clearInterval(interval);

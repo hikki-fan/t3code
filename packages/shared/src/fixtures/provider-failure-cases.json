@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "defaults": {
+    "threadId": "fixture-thread",
+    "runId": "fixture-run",
+    "rootNodeId": "fixture-root",
+    "providerInstanceId": "fixture-agy",
+    "provider": "antigravity",
+    "model": "gemini-fixture",
+    "completedAt": "2026-12-05T03:42:20.376Z",
+    "assistantText": "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 74h34m45s.\n",
+    "errorMessage": "Antigravity stopped this turn because of an error.",
+    "failure": { "class": "provider_error" },
+    "assistant": {
+      "nodeId": "fixture-provider-node",
+      "providerTurnId": "fixture-turn",
+      "providerThreadId": "fixture-provider-thread",
+      "parentItemId": null,
+      "ordinal": 5,
+      "status": "completed"
+    },
+    "error": {
+      "nodeId": "fixture-root",
+      "providerTurnId": "fixture-turn",
+      "providerThreadId": "fixture-provider-thread",
+      "ordinal": 8,
+      "status": "failed"
+    }
+  },
+  "cases": [
+    {
+      "id": "autofilm-run-187-sanitized",
+      "expected": {
+        "kind": "individual_quota",
+        "scope": "instance",
+        "durationMs": 268485000,
+        "resetAtMs": 1796710625376
+      }
+    },
+    {
+      "id": "previous-run",
+      "assistant": { "runId": "fixture-previous-run" },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "different-thread",
+      "assistant": { "threadId": "fixture-other-thread" },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "ordinary-answer",
+      "assistantText": "The logs once said \"Individual quota reached. Resets in 74h34m45s.\" Here is an explanation.",
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "quoted-code",
+      "assistantText": "```\nIndividual quota reached. Resets in 74h34m45s.\n```",
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "nested-assistant",
+      "assistant": { "parentItemId": "fixture-subagent" },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "unfinished-assistant",
+      "assistant": { "status": "running" },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "conflicting-provider-turn",
+      "assistant": { "providerTurnId": "fixture-other-turn" },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "conflicting-provider-thread",
+      "assistant": { "providerThreadId": "fixture-other-provider-thread" },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "assistant-on-root-node",
+      "assistant": { "nodeId": "fixture-root" },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "assistant-after-error",
+      "assistant": { "ordinal": 9 },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "intervening-error",
+      "interveningError": { "ordinal": 6 },
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "out-of-order",
+      "arrival": "error-first",
+      "expectedBeforeAssistant": { "kind": "provider_error" },
+      "expected": {
+        "kind": "individual_quota",
+        "scope": "instance",
+        "durationMs": 268485000,
+        "resetAtMs": 1796710625376
+      }
+    },
+    {
+      "id": "no-completion-time",
+      "completedAt": null,
+      "expected": {
+        "kind": "individual_quota",
+        "scope": "instance",
+        "durationMs": 268485000,
+        "resetAtMs": null
+      }
+    },
+    {
+      "id": "zero-duration",
+      "assistantText": "⚠️ Individual quota reached. Resets in 0s。",
+      "expected": {
+        "kind": "individual_quota",
+        "scope": "instance",
+        "durationMs": 0,
+        "resetAtMs": 1796442140376
+      }
+    },
+    {
+      "id": "negative-duration",
+      "assistantText": "Individual quota reached. Resets in -1s.",
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "overflow-duration",
+      "assistantText": "Individual quota reached. Resets in 8761h.",
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "invalid-duration",
+      "assistantText": "Individual quota reached. Resets in 2s later.",
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "failure-reset-priority",
+      "failure": { "class": "usage_limit", "resetAt": "2026-12-05T04:00:00Z" },
+      "expected": {
+        "kind": "usage_limit",
+        "serverClass": "usage_limit",
+        "resetAtMs": 1796443200000
+      }
+    },
+    {
+      "id": "legacy-usage-limit",
+      "failure": { "kind": "usage_limit" },
+      "expected": { "kind": "usage_limit" }
+    },
+    {
+      "id": "third-party-quota",
+      "model": "third-party-fixture",
+      "unaffectedModel": "gemini-fixture",
+      "failure": { "class": "provider_error", "code": "THIRD_PARTY_QUOTA" },
+      "expected": { "kind": "third_party_quota", "scope": "model", "resetAtMs": null }
+    },
+    {
+      "id": "resource-exhausted",
+      "failure": { "class": "provider_error", "code": "RESOURCE_EXHAUSTED" },
+      "expected": { "kind": "rate_limited", "resetAtMs": null }
+    },
+    {
+      "id": "http-429",
+      "errorMessage": "HTTP 429 Too Many Requests",
+      "expected": { "kind": "rate_limited", "resetAtMs": null }
+    },
+    {
+      "id": "standalone-http-429",
+      "assistantText": "⚠ HTTP 429 Too Many Requests. Resets in 42s.",
+      "expected": {
+        "kind": "rate_limited",
+        "scope": "model",
+        "durationMs": 42000,
+        "resetAtMs": 1796442182376
+      }
+    },
+    {
+      "id": "chatgpt-sharing-code",
+      "failure": { "class": "provider_error", "code": "subscription_sharing_usage_limit_exceeded" },
+      "expected": { "kind": "usage_limit", "serverClass": "provider_error" }
+    },
+    {
+      "id": "bare-429",
+      "assistantText": null,
+      "errorMessage": "Job 429 reported an ordinary error",
+      "expected": { "kind": "provider_error" }
+    },
+    {
+      "id": "auth-expired",
+      "failure": { "class": "auth_expired", "resetAt": "2026-12-05T04:00:00Z" },
+      "expected": { "kind": "auth_expired", "resetAtMs": null }
+    },
+    {
+      "id": "validation-required",
+      "failure": {
+        "class": "provider_error",
+        "code": "VALIDATION_REQUIRED",
+        "resetAt": "2026-12-05T04:00:00Z"
+      },
+      "expected": { "kind": "validation_required", "resetAtMs": null }
+    }
+  ],
+  "durations": [
+    { "raw": "74h34m45s", "expectedMs": 268485000 },
+    { "raw": "1.5h", "expectedMs": 5400000 },
+    { "raw": ".5s", "expectedMs": 500 },
+    { "raw": "1.s", "expectedMs": 1000 },
+    { "raw": "1m2ms3us4µs5μs6ns", "expectedMs": 60003 },
+    { "raw": "500us500µs", "expectedMs": 1 },
+    { "raw": "0.7ms0.3ms", "expectedMs": 1 },
+    { "raw": "1ns", "expectedMs": 1 },
+    { "raw": "0s", "expectedMs": 0 },
+    { "raw": "8760h", "expectedMs": 31536000000 },
+    { "raw": "8760h1ns", "expectedMs": null },
+    { "raw": "-1s", "expectedMs": null },
+    { "raw": "", "expectedMs": null },
+    { "raw": "42", "expectedMs": null },
+    { "raw": ".s", "expectedMs": null },
+    { "raw": "1hX", "expectedMs": null },
+    { "raw": "NaNs", "expectedMs": null },
+    { "raw": "Infinityh", "expectedMs": null }
+  ]
+}

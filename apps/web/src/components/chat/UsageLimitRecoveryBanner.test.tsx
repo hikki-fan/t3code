@@ -84,3 +84,24 @@ describe("usageLimitRecoveryBannerItem", () => {
     }
   });
 });
+
+it("shows provider diagnostics alongside native limit recovery actions", () => {
+  using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
+  const failureDetails = <div>Provider diagnostics</div>;
+  const banner = usageLimitRecoveryBannerItem({
+    runId: RunId.make("run-1"),
+    errorCode: null,
+    resetAt: new Date(2026, 9, 20, 17, 30).toISOString(),
+    stoppedAt: stoppedAt.toISOString(),
+    settled: false,
+    requestPending: false,
+    snoozedUntil: null,
+    recovery: null,
+    timestampFormat: "24-hour",
+    onChange: async () => {},
+    failureDetails,
+  });
+  expect(banner.description).toBe("Resets 17:30");
+  expect(banner.children).toBe(failureDetails);
+  expect(banner.actions).toBeTruthy();
+});

@@ -427,7 +427,7 @@ describe("quota routing and pooling", () => {
       }),
     ];
     const effective = effectiveUsageWindowsForAccount(
-      "antigravity",
+      ProviderDriverKind.make("antigravity"),
       { checkedAt, windows: magpieWindows },
       Date.parse(checkedAt),
     );
