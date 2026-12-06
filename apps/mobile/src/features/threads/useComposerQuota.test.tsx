@@ -33,8 +33,8 @@ vi.mock("../usage/usageLimitsRefresh", async () => {
     refreshEnvironmentLimits: (
       _registry: unknown,
       environmentId: EnvironmentId,
-      options: { automatic?: boolean },
-    ) => refreshUsageLimits(environmentId, async () => state.refresh(), options.automatic),
+      options?: { automatic?: boolean },
+    ) => refreshUsageLimits(environmentId, async () => state.refresh(), options?.automatic),
   };
 });
 
@@ -70,13 +70,17 @@ const response = (account: string) => ({
 function fixture() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   type Input = Parameters<typeof useComposerQuota>[0];
-  type View = ReturnType<typeof useComposerQuota>["view"];
-  const seen: View[] = [];
+  type Result = ReturnType<typeof useComposerQuota>;
+  const seen: Result["view"][] = [];
+  const refreshingStates: boolean[] = [];
+  let latestRefresh: Result["refresh"] = async () => {};
   const root = createRoot(document.createElement("div"));
   function Probe(input: Input) {
-    const { view } = useComposerQuota(input);
+    const { view, refreshing, refresh } = useComposerQuota(input);
+    latestRefresh = refresh;
     useLayoutEffect(() => {
       seen.push(view);
+      refreshingStates.push(refreshing);
     });
     return null;
   }
@@ -100,7 +104,13 @@ function fixture() {
         />,
       ),
     );
-  return { render, latest: () => seen.at(-1), [Symbol.dispose]: () => act(() => root.unmount()) };
+  return {
+    render,
+    latest: () => seen.at(-1),
+    latestRefreshing: () => refreshingStates.at(-1),
+    refresh: () => latestRefresh(),
+    [Symbol.dispose]: () => act(() => root.unmount()),
+  };
 }
 
 afterEach(() => {
@@ -228,4 +238,78 @@ it("normalizes Magpie Antigravity legacy RPC windows before model filtering", as
       ],
     },
   });
+});
+
+it("bypasses automatic 5-minute cooldown and re-queries Magpie on manual refresh", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 5) });
+  const deferredRefresh = Promise.withResolvers<void>();
+  state.request
+    .mockResolvedValueOnce(response("first"))
+    .mockResolvedValueOnce(response("first"))
+    .mockResolvedValueOnce(response("updated"));
+  state.refresh.mockReturnValueOnce(undefined).mockReturnValueOnce(deferredRefresh.promise);
+
+  using test = fixture();
+  await test.render({
+    environmentId: EnvironmentId.make("quota-manual-refresh-magpie"),
+    detailOpen: true,
+  });
+
+  // Trigger automatic poll inside cooldown (does not invoke state.refresh yet because first automatic refresh happens on interval).
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(state.request).toHaveBeenCalledTimes(2);
+
+  let refreshPromise!: Promise<void>;
+  await act(async () => {
+    refreshPromise = test.refresh();
+    await Promise.resolve();
+  });
+  expect(test.latestRefreshing()).toBe(true);
+  expect(state.refresh).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    deferredRefresh.resolve();
+    await refreshPromise;
+  });
+
+  expect(test.latestRefreshing()).toBe(false);
+  expect(state.request).toHaveBeenCalledTimes(3);
+  expect(test.latest()).toMatchObject({
+    phase: "ready",
+    snapshot: { account: { label: "updated" } },
+  });
+});
+
+it("refreshes native provider usage limits without calling the thread quota RPC", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 6) });
+  const nativeProvider = {
+    ...routed,
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    usageLimits: {
+      checkedAt: routed.checkedAt,
+      windows: [{ id: "5h", kind: "session" as const, label: "5h", usedPercent: 12 }],
+    },
+  } satisfies ServerProvider;
+  state.refresh.mockResolvedValue(undefined);
+
+  using test = fixture();
+  await test.render({
+    environmentId: EnvironmentId.make("quota-manual-refresh-native"),
+    instanceId: nativeProvider.instanceId,
+    model: "claude-sonnet-4-5",
+    providers: [nativeProvider],
+    detailOpen: true,
+  });
+  expect(state.request).not.toHaveBeenCalled();
+
+  await act(async () => {
+    await test.refresh();
+  });
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(state.request).not.toHaveBeenCalled();
+  expect(test.latestRefreshing()).toBe(false);
 });

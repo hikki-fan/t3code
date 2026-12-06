@@ -70,8 +70,18 @@ export function useComposerQuota(input: {
     readonly revision: string;
     readonly resolution: Resolution;
   }>();
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
+  const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const currentRequest = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks unmount so manual refresh does not update state after unmount.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const ready = input.connected && input.configReady;
   const canQuery =
     ready &&
@@ -114,28 +124,20 @@ export function useComposerQuota(input: {
         : loaded.resolution;
   }
 
-  const commit = useEffectEvent(
-    (
-      resultKey: string,
-      resultRevision: string,
-      seq: number,
-      signal: AbortSignal,
-      resolution: Resolution,
-    ) => {
-      if (
-        key === resultKey &&
-        revision === resultRevision &&
-        seq === requestSeqRef.current &&
-        !signal.aborted
-      ) {
-        setLoaded({ key, revision, resolution });
-      }
-    },
-  );
+  const requestContext = useRef<{ key: string; revision: string; opened: boolean } | null>(null);
 
-  const load = useEffectEvent(async (requestKey: string, requestRevision: string) => {
+  const performLoad = async (
+    requestKey: string,
+    requestRevision: string,
+    options?: { readonly force?: boolean },
+  ) => {
     if (requestKey !== key || requestRevision !== revision) return;
-    if (!canQuery || !threadId || !provider || currentRequest.current) return;
+    if (!canQuery || !threadId || !provider) return;
+    if (currentRequest.current) {
+      if (!options?.force) return;
+      currentRequest.current.abort();
+      currentRequest.current = null;
+    }
     const controller = new AbortController();
     currentRequest.current = controller;
     const seq = ++requestSeqRef.current;
@@ -193,15 +195,27 @@ export function useComposerQuota(input: {
     } finally {
       if (currentRequest.current === controller) currentRequest.current = null;
     }
-    commit(requestKey, requestRevision, seq, controller.signal, resolution);
-  });
+    const active = requestContext.current;
+    if (
+      mountedRef.current &&
+      active?.key === requestKey &&
+      active.revision === requestRevision &&
+      seq === requestSeqRef.current &&
+      !controller.signal.aborted
+    ) {
+      setLoaded({ key: requestKey, revision: requestRevision, resolution });
+    }
+  };
+
+  const load = useEffectEvent((requestKey: string, requestRevision: string) =>
+    performLoad(requestKey, requestRevision),
+  );
 
   const shouldLoadOnEffect = useEffectEvent((closingSheet: boolean) => {
     if (!closingSheet) return true;
     return !(ready && loaded?.key === key && loaded.revision === revision);
   });
 
-  const requestContext = useRef<{ key: string; revision: string; opened: boolean } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns the in-flight RPC for the current thread, snapshot and sheet lifecycle.
   useEffect(() => {
     const previous = requestContext.current;
@@ -248,5 +262,23 @@ export function useComposerQuota(input: {
     };
   }, [detailOpen, ready]);
 
-  return { view };
+  const refresh = async () => {
+    if (refreshingRef.current || !ready) return;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    try {
+      await refreshEnvironmentLimits(appAtomRegistry, environmentId, { automatic: false });
+      const active = requestContext.current;
+      if (mountedRef.current && active?.key === key && active.revision === revision && canQuery) {
+        await performLoad(key, revision, { force: true });
+      }
+    } finally {
+      refreshingRef.current = false;
+      if (mountedRef.current) {
+        setRefreshing(false);
+      }
+    }
+  };
+
+  return { view, refreshing, refresh };
 }

@@ -13,3 +13,14 @@ export function startAgentLiveActivity(
 ): LiveActivity<AgentActivityProps> | null {
   return null;
 }
+
+export function endAgentLiveActivity(
+  _activity: LiveActivity<AgentActivityProps>,
+  _options?: {
+    readonly dismissAfterDate?: Date;
+    readonly props?: AgentActivityProps;
+    readonly contentDate?: Date;
+  },
+): Promise<void> {
+  return Promise.resolve();
+}

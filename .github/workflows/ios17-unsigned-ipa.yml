@@ -24,6 +24,7 @@ jobs:
       APP_VARIANT: production
       T3CODE_IOS_PERSONAL_TEAM: "1"
       T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: com.hikkifan.t3code
+      T3CODE_IOS_TROLLSTORE_WIDGETS: "1"
       # Keep the fork's JS: never pull the official OTA bundle.
       T3CODE_MOBILE_UPDATES_ENABLED: "0"
       MOBILE_VERSION_POLICY: appVersion
@@ -128,7 +129,10 @@ jobs:
           echo "app=$app"
           name="$(basename "$app" .app)"
           # Entitlements Xcode would have signed, with build variables resolved for a fake team.
-          ent_src="$(ls apps/mobile/ios/*/*.entitlements | head -1)"
+          ent_src="apps/mobile/ios/$name/$name.entitlements"
+          if [ ! -f "$ent_src" ]; then
+            ent_src="$(find apps/mobile/ios -maxdepth 2 -name "*.entitlements" ! -path "apps/mobile/ios/ExpoWidgetsTarget/*" | head -1)"
+          fi
           echo "entitlements source: $ent_src"; cat "$ent_src"
           python3 - "$ent_src" "$RUNNER_TEMP/app.entitlements" <<'PY'
           import plistlib, sys
@@ -144,10 +148,13 @@ jobs:
                   return [fix(x) for x in v]
               return v
           ent = {k: fix(v) for k, v in ent.items()}
-          # Associated domains need Apple-signed provisioning; useless under TrollStore.
+          # Associated domains, APNs and Sign in with Apple require Apple-signed provisioning; drop them for TrollStore.
           ent.pop("com.apple.developer.associated-domains", None)
+          ent.pop("aps-environment", None)
+          ent.pop("com.apple.developer.applesignin", None)
           ent["application-identifier"] = f"{team}.{bundle}"
           ent["com.apple.developer.team-identifier"] = team
+          ent["com.apple.security.application-groups"] = [f"group.{bundle}"]
           groups = ent.get("keychain-access-groups", [])
           ent["keychain-access-groups"] = [f"{team}.{bundle}"] + [g for g in groups if g != f"{team}.{bundle}"]
           ent["get-task-allow"] = False
@@ -155,8 +162,69 @@ jobs:
               plistlib.dump(ent, f)
           print(plistlib.dumps(ent).decode())
           PY
-          # Extensions are omitted in this build; drop any leftovers TrollStore would have to sign.
-          ls "$app/PlugIns" 2>/dev/null && rm -rf "$app/PlugIns" || true
+          if [ ! -d "$app/PlugIns/ExpoWidgetsTarget.appex" ]; then
+            echo "::error::Expected $app/PlugIns/ExpoWidgetsTarget.appex to be built and embedded"
+            ls -la "$app/PlugIns" 2>/dev/null || true
+            exit 1
+          fi
+          ext_list=""
+          for appex in "$app"/PlugIns/*.appex; do
+            [ -d "$appex" ] || continue
+            ext_name="$(basename "$appex" .appex)"
+            ext_plist="$appex/Info.plist"
+            ext_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$ext_plist")"
+            ext_exec="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$ext_plist")"
+            ext_group="$(/usr/libexec/PlistBuddy -c 'Print ExpoWidgetsAppGroupIdentifier' "$ext_plist" 2>/dev/null || true)"
+            if [ "$ext_name" = "ExpoWidgetsTarget" ] && [ "$ext_group" != "group.com.hikkifan.t3code" ]; then
+              echo "::error::Expected ExpoWidgetsAppGroupIdentifier=group.com.hikkifan.t3code in $ext_plist, got: $ext_group"
+              exit 1
+            fi
+            if [ -n "$ext_group" ] && [ "$ext_group" != "group.com.hikkifan.t3code" ]; then
+              echo "::error::Unexpected extension group identifier: $ext_group"
+              exit 1
+            fi
+            ext_ent_src="apps/mobile/ios/$ext_name/$ext_name.entitlements"
+            ext_ent_dst="$RUNNER_TEMP/$ext_name.entitlements"
+            python3 - "$ext_ent_src" "$ext_ent_dst" "$ext_bundle_id" <<'PY'
+          import os, plistlib, sys
+          src, dst, ext_bundle = sys.argv[1], sys.argv[2], sys.argv[3]
+          team = "T3HIKKIFAN"
+          app_bundle = "com.hikkifan.t3code"
+          if os.path.exists(src):
+              with open(src, "rb") as f:
+                  ent = plistlib.load(f)
+          else:
+              ent = {}
+          def fix(v):
+              if isinstance(v, str):
+                  return v.replace("$(AppIdentifierPrefix)", team + ".").replace("$(TeamIdentifierPrefix)", team + ".")
+              if isinstance(v, list):
+                  return [fix(x) for x in v]
+              return v
+          ent = {k: fix(v) for k, v in ent.items()}
+          ent.pop("com.apple.developer.associated-domains", None)
+          ent.pop("aps-environment", None)
+          ent.pop("com.apple.developer.applesignin", None)
+          ent["application-identifier"] = f"{team}.{ext_bundle}"
+          ent["com.apple.developer.team-identifier"] = team
+          ent["com.apple.security.application-groups"] = [f"group.{app_bundle}"]
+          ent["get-task-allow"] = False
+          with open(dst, "wb") as f:
+              plistlib.dump(ent, f)
+          print(f"=== {ext_bundle} entitlements ===")
+          print(plistlib.dumps(ent).decode())
+          PY
+            rm -rf "$appex/_CodeSignature" "$appex/embedded.mobileprovision"
+            if [ -d "$appex/Frameworks" ]; then
+              find "$appex/Frameworks" -maxdepth 2 \( -name "*.framework" -o -name "*.dylib" \) 2>/dev/null | while read -r fw; do
+                if [ -d "$fw" ]; then bin="$fw/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$fw/Info.plist")"; else bin="$fw"; fi
+                ldid -S "$bin" || true
+              done
+            fi
+            ldid -S"$ext_ent_dst" "$appex/$ext_exec"
+            ldid -e "$appex/$ext_exec"
+            ext_list="${ext_list}${ext_list:+, }${ext_name} (${ext_bundle_id})"
+          done
           rm -rf "$app/_CodeSignature" "$app/embedded.mobileprovision"
           # Fakesign nested frameworks, then the main binary with the entitlements.
           find "$app/Frameworks" -maxdepth 2 \( -name "*.framework" -o -name "*.dylib" \) 2>/dev/null | while read -r fw; do
@@ -170,8 +238,18 @@ jobs:
           version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")"
           build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")"
           minos="$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$plist")"
+          live_activities="$(/usr/libexec/PlistBuddy -c 'Print NSSupportsLiveActivities' "$plist" 2>/dev/null || true)"
+          app_group="$(/usr/libexec/PlistBuddy -c 'Print ExpoWidgetsAppGroupIdentifier' "$plist" 2>/dev/null || true)"
+          if [ "$live_activities" != "true" ]; then
+            echo "::error::Expected NSSupportsLiveActivities=true in $plist, got: $live_activities"
+            exit 1
+          fi
+          if [ "$app_group" != "group.com.hikkifan.t3code" ]; then
+            echo "::error::Expected ExpoWidgetsAppGroupIdentifier=group.com.hikkifan.t3code in $plist, got: $app_group"
+            exit 1
+          fi
           vtool -show-build "$app/$name" | grep -E "minos|platform" || otool -l "$app/$name" | grep -A4 LC_BUILD_VERSION
-          echo "bundle=$bundle_id version=$version ($build) minos=$minos"
+          echo "bundle=$bundle_id version=$version ($build) minos=$minos live_activities=$live_activities app_group=$app_group extensions=$ext_list"
           work="$RUNNER_TEMP/ipa"
           mkdir -p "$work/Payload"
           cp -R "$app" "$work/Payload/"
@@ -194,6 +272,7 @@ jobs:
             echo "- Commit: \`$GITHUB_SHA\`"
             echo "- Run: \`$GITHUB_RUN_ID\` (attempt \`$GITHUB_RUN_ATTEMPT\`)"
             echo "- Bundle ID: \`$bundle_id\` · Version: \`$version ($build)\` · MinimumOSVersion: \`$minos\`"
+            echo "- Extensions: \`$ext_list\` · App Group: \`$app_group\` · Live Activities: \`$live_activities\`"
             echo "- IPA SHA-256: \`$ipa_sha256\`"
             echo "- size: $(du -h "$ipa" | cut -f1)"
           } >> "$GITHUB_STEP_SUMMARY"

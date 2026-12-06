@@ -1237,6 +1237,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <ComposerQuotaSheet
           visible={quotaDetailOpen}
           view={composerQuota.view}
+          refreshing={composerQuota.refreshing}
+          onRefresh={() => void composerQuota.refresh()}
           onClose={() => setOpenQuotaDetailKey(null)}
         />
       ) : null}

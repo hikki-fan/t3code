@@ -2,10 +2,11 @@ import type { ComposerQuotaView } from "@t3tools/shared/composerQuota";
 import { compactQuotaParts } from "@t3tools/shared/composerQuota";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
-import { ScrollView, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { relativeTime } from "../../lib/time";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -19,6 +20,8 @@ import { resetLabels } from "../usage/UsageLimitsSection";
 export function ComposerQuotaSheet(props: {
   readonly view: ComposerQuotaView;
   readonly visible: boolean;
+  readonly refreshing?: boolean;
+  readonly onRefresh?: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -34,6 +37,7 @@ export function ComposerQuotaSheet(props: {
   return (
     <Sheet title={gt`Quota`} onClose={props.onClose}>
       <ScrollView
+        alwaysBounceVertical
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           gap: 16,
@@ -41,6 +45,11 @@ export function ComposerQuotaSheet(props: {
           paddingTop: 12,
           paddingBottom: Math.max(20, insets.bottom),
         }}
+        refreshControl={
+          props.onRefresh ? (
+            <RefreshControl refreshing={Boolean(props.refreshing)} onRefresh={props.onRefresh} />
+          ) : undefined
+        }
       >
         {account ? (
           <View className="gap-1">
@@ -72,8 +81,33 @@ export function ComposerQuotaSheet(props: {
           </Text>
         ) : null}
         <QuotaWindows windows={snapshot?.windows ?? pool?.windows ?? []} now={now} />
-        {checkedAt ? (
-          <Text className="text-xs text-foreground-muted">{gt`Updated ${{ when: relativeTime(checkedAt, now, resolve) }}`}</Text>
+        {checkedAt || props.onRefresh ? (
+          <View className="flex-row items-center justify-between gap-3">
+            {checkedAt ? (
+              <Text className="text-xs text-foreground-muted">{gt`Updated ${{ when: relativeTime(checkedAt, now, resolve) }}`}</Text>
+            ) : (
+              <View />
+            )}
+            {props.onRefresh ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Refresh`}
+                accessibilityState={{
+                  busy: Boolean(props.refreshing),
+                  disabled: Boolean(props.refreshing),
+                }}
+                disabled={Boolean(props.refreshing)}
+                hitSlop={8}
+                onPress={props.onRefresh}
+                className={`flex-row items-center gap-1.5 rounded-full px-2.5 py-1 active:opacity-70 ${
+                  props.refreshing ? "opacity-50" : ""
+                }`}
+              >
+                {props.refreshing ? <ActivityIndicator size="small" /> : null}
+                <Text className="text-xs font-medium text-foreground-secondary">{gt`Refresh`}</Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
         {pool?.accounts.map((entry) => (
           <View key={entry.key} className="gap-1">

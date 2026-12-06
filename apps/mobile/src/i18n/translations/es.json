@@ -11044,6 +11044,7 @@
   "a1a79b14515e8dba": "No se pudo cargar este vídeo. Revisa la conexión e inténtalo de nuevo.",
   "df9802dc2391f80d": "No se pudo abrir el vídeo",
   "1f38fd1449f594cc": "No se pudo cargar ni reproducir este vídeo. Revisa la conexión o mantén pulsado el vídeo para guardar o compartir el original.",
+  "81637e5d81ca080e": "Conectando",
   "25d449961765212f": "No se pudieron leer los permisos de notificaciones.",
   "e2609c7786505d7f": "No se pudieron solicitar los permisos de notificaciones.",
   "6a23e2b2e563f467": "Alertas de agentes",
@@ -12047,6 +12048,7 @@
     ["product"],
     " en esta compilación de la app."
   ],
+  "a1993ca903d04b52": "Mostrar el progreso de los agentes activos en la pantalla de bloqueo y en Dynamic Island mientras esté conectado.",
   "ef321515d35aa916": "Instala una compilación más reciente de la app para activar las notificaciones",
   "a4003c18149ab034": "Las notificaciones de agentes no están disponibles en esta plataforma.",
   "5446e5374cd0f737": "Buscar licencias de código abierto",

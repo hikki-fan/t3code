@@ -34,7 +34,10 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
+import {
+  supportsAgentAwarenessPush,
+  supportsLocalLiveActivities,
+} from "../agent-awareness/capabilities";
 import {
   openAndroidLiveUpdateSettings,
   supportsAndroidLiveUpdateSettings,
@@ -190,6 +193,9 @@ function useNotificationsReady(): boolean {
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
   if (!hasCloudPublicConfig()) {
+    if (supportsLocalLiveActivities()) {
+      return <LocalSettingsNotificationsRouteScreen />;
+    }
     return (
       <SettingsScreen title={gt`Notifications`}>
         <ScrollView
@@ -205,6 +211,59 @@ export function SettingsNotificationsRouteScreen() {
   }
 
   return <ConfiguredSettingsNotificationsRouteScreen />;
+}
+
+function LocalSettingsNotificationsRouteScreen() {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const [saving, setSaving] = useState(false);
+
+  const preferencesReady =
+    AsyncResult.isSuccess(preferencesResult) || AsyncResult.isFailure(preferencesResult);
+  const liveActivitiesEnabled = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.liveActivitiesEnabled !== false
+    : true;
+
+  const handleToggle = async (enabled: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    const result = await settleAsyncResult(() =>
+      runtime.runPromiseExit(saveLocalPreference(enabled)),
+    );
+    setSaving(false);
+    if (result._tag === "Failure") {
+      reportAtomCommandResult(result, { label: "local live activity preference" });
+    }
+  };
+
+  return (
+    <SettingsScreen title={gt`Notifications`}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{
+          paddingBottom: Math.max(insets.bottom, 18) + 18,
+        }}
+      >
+        <SettingsSection title={gt`Agent activity`}>
+          <SettingsSwitchRow
+            icon="bolt.circle"
+            label={gt`Live Activity Updates`}
+            subtitle={gt`Show active agent progress on the Lock Screen and Dynamic Island while connected.`}
+            disabled={saving || !preferencesReady}
+            value={liveActivitiesEnabled}
+            onValueChange={(enabled) => void handleToggle(enabled)}
+          />
+        </SettingsSection>
+        <Text className="px-1 text-xs leading-5 text-foreground-muted">
+          {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
+        </Text>
+      </ScrollView>
+    </SettingsScreen>
+  );
 }
 
 function ConfiguredSettingsNotificationsRouteScreen() {
