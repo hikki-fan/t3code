@@ -73,6 +73,7 @@ function threadItem(thread: EnvironmentThreadShell): ThreadListV2ThreadListItem 
     snoozePresetMinute: undefined,
     showTrailingDivider: true,
     hasQueuedMessages: false,
+    reorderSupported: false,
     canMoveUp: false,
     canMoveDown: false,
   };
