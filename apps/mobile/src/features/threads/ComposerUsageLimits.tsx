@@ -5,6 +5,7 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { AccountLimits, ResetCredits } from "../usage/UsageLimitsSection";
 
 export function ComposerUsageLimits({
@@ -12,11 +13,15 @@ export function ComposerUsageLimits({
   environmentId,
   maxHeight,
   onClose,
+  refreshing,
+  onRefresh,
 }: {
   readonly report: UsageLimitsReport;
   readonly environmentId: EnvironmentId;
   readonly maxHeight: number;
   readonly onClose: () => void;
+  readonly refreshing?: boolean;
+  readonly onRefresh?: () => void;
 }) {
   const gt = useGT();
   const now = Date.parse(report.createdAt);
@@ -33,7 +38,19 @@ export function ComposerUsageLimits({
   );
   return (
     <View className="overflow-hidden rounded-[20px] border-continuous bg-card">
-      <ScrollView bounces={false} showsVerticalScrollIndicator={false} style={{ maxHeight }}>
+      <ScrollView
+        bounces={Boolean(onRefresh)}
+        alwaysBounceVertical={Boolean(onRefresh)}
+        showsVerticalScrollIndicator={false}
+        style={{ maxHeight }}
+        {...(onRefresh
+          ? {
+              refreshControl: (
+                <RefreshControl refreshing={Boolean(refreshing)} onRefresh={onRefresh} />
+              ),
+            }
+          : {})}
+      >
         {report.accounts.map((account, index) => {
           const resetCreditInput =
             account.resetCreditInput ??

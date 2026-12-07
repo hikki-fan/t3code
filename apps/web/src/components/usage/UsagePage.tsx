@@ -83,6 +83,7 @@ import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
+import { usePullToRefresh } from "./usePullToRefresh";
 import {
   breakdownHourLabel,
   costTypeSegments,
@@ -205,6 +206,7 @@ export function UsagePage() {
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
+  const [scrollViewport, scrollViewportRef] = useState<HTMLDivElement | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
@@ -342,6 +344,12 @@ export function UsagePage() {
       setIsRefreshing(false);
     });
   };
+  const pullDistance = usePullToRefresh(scrollViewport, {
+    enabled: !isRefreshing && (showingLimits || canReadDiagnostics),
+    refreshing: isRefreshing,
+    onRefresh: refreshWindow,
+  });
+  const pullIndicatorHeight = isRefreshing ? 40 : Math.min(pullDistance, 40);
   const connectedLimitsEnvironments = environmentIdsKey(
     [...presentations]
       .filter(
@@ -529,7 +537,21 @@ export function UsagePage() {
           <AppRouteModalClose />
         </header>
 
-        <ScrollArea className="min-h-0 flex-1" observeContent>
+        <ScrollArea className="min-h-0 flex-1" observeContent viewportRef={scrollViewportRef}>
+          <div
+            aria-hidden
+            className={cn(
+              "pointer-events-none hidden overflow-hidden text-xs text-muted-foreground any-pointer-coarse:block",
+              (pullDistance === 0 || isRefreshing) && "motion-safe:transition-[height,opacity]",
+              pullIndicatorHeight > 0 ? "opacity-100" : "opacity-0",
+            )}
+            style={{ height: pullIndicatorHeight }}
+          >
+            <div className="flex h-10 items-center justify-center gap-2">
+              <RefreshIcon size="sm" refreshing={isRefreshing} />
+              {isRefreshing ? gt`Refreshing...` : gt`Refresh`}
+            </div>
+          </div>
           <WorkspacePageContainer width="wide">
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />

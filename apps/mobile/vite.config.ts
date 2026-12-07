@@ -51,6 +51,7 @@ const reactTests = [
   "src/features/threads/useThreadListV2.test.tsx",
   "src/features/threads/useComposerQuota.test.tsx",
   "src/features/threads/ComposerQuotaSheet.test.tsx",
+  "src/features/threads/ComposerUsageLimits.test.tsx",
   "src/features/home/home-list-options.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",

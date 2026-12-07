@@ -29,6 +29,7 @@ function ScrollArea({
   chainVerticalScroll = false,
   observeContent = false,
   radius = "inherit",
+  viewportRef,
   viewportTabIndex,
   focusRing = true,
   ...props
@@ -40,6 +41,7 @@ function ScrollArea({
   chainVerticalScroll?: boolean;
   observeContent?: boolean;
   radius?: "inherit" | "none";
+  viewportRef?: React.Ref<HTMLDivElement>;
   viewportTabIndex?: number;
   /**
    * Off for a pane whose own contents take the keys, where a ring would only outline the
@@ -58,6 +60,7 @@ function ScrollArea({
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
+        ref={viewportRef}
         {...(viewportTabIndex === undefined
           ? focusRing
             ? {}

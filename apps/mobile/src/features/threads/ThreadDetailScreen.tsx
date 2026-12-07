@@ -96,6 +96,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -234,6 +235,7 @@ import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
@@ -1045,13 +1047,24 @@ function ThreadDetailBody(
     readonly threadKey: string;
     readonly now: number;
   } | null>(null);
+  const [refreshingUsageLimits, setRefreshingUsageLimits] = useState(false);
+  const refreshingUsageLimitsRef = useRef(false);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks unmount while a limits refresh is in flight.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Approval/question identity invalidates quota: answering on any client resumes spending.
-  const usageLimitsKey = [
+  const usageLimitsKey = JSON.stringify([
     selectedThreadKey,
     props.selectedThread.modelSelection.instanceId,
+    props.selectedThread.modelSelection.model,
     props.selectedThread.latestRun?.runId ?? "",
     props.activePendingApproval?.requestId ?? props.activePendingUserInput?.requestId ?? "",
-  ].join(":");
+  ]);
   if (usageLimitsPanel !== null && usageLimitsPanel.key !== usageLimitsKey) {
     setUsageLimitsPanel(null);
   }
@@ -1076,6 +1089,24 @@ function ThreadDetailBody(
           },
     );
   const dismissUsageLimits = () => setUsageLimitsPanel(null);
+  const handleRefreshUsageLimits = async () => {
+    if (refreshingUsageLimitsRef.current || !mountedRef.current) return;
+    refreshingUsageLimitsRef.current = true;
+    setRefreshingUsageLimits(true);
+    try {
+      await refreshEnvironmentLimits(appAtomRegistry, props.environmentId, { automatic: false });
+      if (mountedRef.current) {
+        setUsageLimitsPanel((current) =>
+          current !== null && current.key === usageLimitsKey
+            ? { ...current, now: Date.now() }
+            : current,
+        );
+      }
+    } finally {
+      refreshingUsageLimitsRef.current = false;
+      if (mountedRef.current) setRefreshingUsageLimits(false);
+    }
+  };
   // Late sends clear only their originating thread's limits panel.
   const clearUsageLimitsFor = (threadKey: string) =>
     setUsageLimitsPanel((current) =>
@@ -1866,6 +1897,8 @@ function ThreadDetailBody(
                           environmentId={props.environmentId}
                           maxHeight={usageLimitsMaxHeight}
                           onClose={dismissUsageLimits}
+                          refreshing={refreshingUsageLimits}
+                          onRefresh={() => void handleRefreshUsageLimits()}
                         />
                       </Animated.View>
                     ) : null}
