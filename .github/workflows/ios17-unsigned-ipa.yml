@@ -24,6 +24,7 @@ jobs:
       APP_VARIANT: production
       T3CODE_IOS_PERSONAL_TEAM: "1"
       T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: com.hikkifan.t3code
+      T3CODE_IOS_BUILD_NUMBER: ${{ github.run_number }}
       T3CODE_IOS_TROLLSTORE_WIDGETS: "1"
       # Keep the fork's JS: never pull the official OTA bundle.
       T3CODE_MOBILE_UPDATES_ENABLED: "0"
@@ -238,6 +239,10 @@ jobs:
           version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")"
           build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")"
           minos="$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$plist")"
+          if [ "$bundle_id" != "$T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID" ] || [ "$minos" != "17.0" ] || [ "$build" != "$T3CODE_IOS_BUILD_NUMBER" ]; then
+            echo "::error::Unexpected app metadata: bundle=$bundle_id minos=$minos build=$build"
+            exit 1
+          fi
           live_activities="$(/usr/libexec/PlistBuddy -c 'Print NSSupportsLiveActivities' "$plist" 2>/dev/null || true)"
           app_group="$(/usr/libexec/PlistBuddy -c 'Print ExpoWidgetsAppGroupIdentifier' "$plist" 2>/dev/null || true)"
           if [ "$live_activities" != "true" ]; then
