@@ -7,9 +7,9 @@ import type {
   RelayAgentActivityAggregateRow,
   RelayAgentActivityAggregateState,
 } from "@t3tools/contracts/relay";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { AgentActivityPhase, AgentActivityProps } from "../../widgets/AgentActivity";
 import { agentActivityText } from "../../widgets/agentActivityWidgetTimeline";
 
@@ -146,7 +146,7 @@ export function buildLocalAgentActivityAggregate(input: {
   readonly aggregate: RelayAgentActivityAggregateState;
   readonly hasRows: boolean;
 } {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const projectTitles = new Map<string, string>();
   for (const project of input.projects) {
     projectTitles.set(`${project.environmentId}:${project.id}`, project.title);
@@ -235,7 +235,7 @@ export function buildLocalAgentActivityAggregate(input: {
 
 export function buildLocalAgentActivityProps(
   aggregate: RelayAgentActivityAggregateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AgentActivityProps {
   return {
     text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),

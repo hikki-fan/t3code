@@ -25,6 +25,66 @@ import {
   updateRecentlyFinishedThreads,
   type RecentlyFinishedThread,
 } from "./localAgentActivity";
+import type { MessageResolver } from "../../i18n/messages";
+
+function reconcileLocalLiveActivity(input: {
+  readonly aggregate: ReturnType<typeof buildLocalAgentActivityAggregate>["aggregate"];
+  readonly hasRows: boolean;
+  readonly now: number;
+  readonly foregroundChanged: boolean;
+  readonly signature: string;
+  readonly resolve: MessageResolver;
+  readonly lastSignatureRef: { current: string | null };
+}) {
+  try {
+    const activities = getAgentLiveActivities();
+    if (activities.length > 1) {
+      for (const extra of activities.slice(1)) {
+        endAgentLiveActivity(extra).catch((error: unknown) => {
+          console.warn("Could not clean up duplicate local Live Activity", error);
+        });
+      }
+    }
+
+    const currentActivity = activities[0] ?? null;
+    const staleDate = new Date(input.now + LOCAL_LIVE_ACTIVITY_STALE_AFTER_MS);
+    const props = buildLocalAgentActivityProps(input.aggregate, input.resolve);
+
+    if (input.aggregate.activeCount > 0) {
+      if (currentActivity) {
+        if (input.foregroundChanged || input.lastSignatureRef.current !== input.signature) {
+          input.lastSignatureRef.current = input.signature;
+          currentActivity.update(props, staleDate).catch((error: unknown) => {
+            console.warn("Could not update local Live Activity", error);
+          });
+        }
+      } else if (AppState.currentState === "active") {
+        dismissEndedAgentLiveActivities();
+        startAgentLiveActivity(props, staleDate);
+        input.lastSignatureRef.current = input.signature;
+      }
+    } else if (currentActivity) {
+      input.lastSignatureRef.current = null;
+      if (input.hasRows) {
+        endAgentLiveActivity(currentActivity, {
+          dismissAfterDate: new Date(input.now + LOCAL_LIVE_ACTIVITY_DISMISS_AFTER_MS),
+          props,
+          contentDate: new Date(input.now),
+        }).catch((error: unknown) => {
+          console.warn("Could not end local Live Activity with outcome", error);
+        });
+      } else {
+        endAgentLiveActivity(currentActivity).catch((error: unknown) => {
+          console.warn("Could not end idle local Live Activity", error);
+        });
+      }
+    } else {
+      input.lastSignatureRef.current = null;
+    }
+  } catch (error) {
+    console.warn("Could not reconcile local Live Activity", error);
+  }
+}
 
 function endAllLocalLiveActivities() {
   try {
@@ -128,55 +188,15 @@ function LocalAgentActivityCoordinatorActive() {
           endAllLocalLiveActivities();
         }
       } else {
-        try {
-          let activities = getAgentLiveActivities();
-          if (activities.length > 1) {
-            for (const extra of activities.slice(1)) {
-              endAgentLiveActivity(extra).catch((error: unknown) => {
-                console.warn("Could not clean up duplicate local Live Activity", error);
-              });
-            }
-            activities = activities.slice(0, 1);
-          }
-
-          const currentActivity = activities[0] ?? null;
-          const staleDate = new Date(now + LOCAL_LIVE_ACTIVITY_STALE_AFTER_MS);
-          const props = buildLocalAgentActivityProps(aggregate, resolve);
-
-          if (aggregate.activeCount > 0) {
-            if (currentActivity) {
-              if (foregroundChanged || lastLiveActivitySignatureRef.current !== signature) {
-                lastLiveActivitySignatureRef.current = signature;
-                currentActivity.update(props, staleDate).catch((error: unknown) => {
-                  console.warn("Could not update local Live Activity", error);
-                });
-              }
-            } else if (AppState.currentState === "active") {
-              dismissEndedAgentLiveActivities();
-              startAgentLiveActivity(props, staleDate);
-              lastLiveActivitySignatureRef.current = signature;
-            }
-          } else if (currentActivity) {
-            lastLiveActivitySignatureRef.current = null;
-            if (hasRows) {
-              endAgentLiveActivity(currentActivity, {
-                dismissAfterDate: new Date(now + LOCAL_LIVE_ACTIVITY_DISMISS_AFTER_MS),
-                props,
-                contentDate: new Date(now),
-              }).catch((error: unknown) => {
-                console.warn("Could not end local Live Activity with outcome", error);
-              });
-            } else {
-              endAgentLiveActivity(currentActivity).catch((error: unknown) => {
-                console.warn("Could not end idle local Live Activity", error);
-              });
-            }
-          } else {
-            lastLiveActivitySignatureRef.current = null;
-          }
-        } catch (error) {
-          console.warn("Could not reconcile local Live Activity", error);
-        }
+        reconcileLocalLiveActivity({
+          aggregate,
+          hasRows,
+          now,
+          foregroundChanged,
+          signature,
+          resolve,
+          lastSignatureRef: lastLiveActivitySignatureRef,
+        });
       }
     }
 

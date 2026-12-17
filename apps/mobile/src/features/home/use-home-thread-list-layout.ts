@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { HomeThreadListLayout } from "./home-thread-list-layout";
+import type { HomeThreadListLayout } from "./home-list-filter-menu";
 
 export function useHomeThreadListLayout() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
