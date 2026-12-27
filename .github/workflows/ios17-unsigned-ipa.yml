@@ -18,7 +18,7 @@ permissions:
 jobs:
   ipa:
     if: github.repository == 'hikki-fan/t3code'
-    runs-on: xcode-27 # Xcode 27.x image; upstream builds with Xcode 27.1
+    runs-on: macos-26 # GitHub-hosted macOS 26; Select Xcode prefers 27.x and falls back to 26.x.
     timeout-minutes: 120
     env:
       APP_VARIANT: production
