@@ -1,6 +1,7 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ComposerQuotaView } from "@t3tools/shared/composerQuota";
 import { compactQuotaParts } from "@t3tools/shared/composerQuota";
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,7 +9,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { Sheet } from "../../components/ui/Sheet";
-import { relativeTime } from "../../lib/time";
 import { useNowMinuteMs } from "../../lib/clock";
 import {
   composerQuotaPeriodMessage,
@@ -84,7 +84,9 @@ export function ComposerQuotaSheet(props: {
         {checkedAt || props.onRefresh ? (
           <View className="flex-row items-center justify-between gap-3">
             {checkedAt ? (
-              <Text className="text-xs text-foreground-muted">{gt`Updated ${{ when: relativeTime(checkedAt, now, resolve) }}`}</Text>
+              <Text className="text-xs text-foreground-muted">
+                {gt`Updated ${{ when: formatRelativeTimeLabel(checkedAt, resolve, now) }}`}
+              </Text>
             ) : (
               <View />
             )}

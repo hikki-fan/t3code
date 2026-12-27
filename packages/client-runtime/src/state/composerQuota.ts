@@ -1,4 +1,6 @@
-import { WS_METHODS, type ComposerQuotaInput, type ThreadId } from "@t3tools/contracts";
+import type { ComposerQuotaInput } from "@t3tools/contracts/composerQuota";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

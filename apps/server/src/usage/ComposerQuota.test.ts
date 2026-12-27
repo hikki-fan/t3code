@@ -1,10 +1,7 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  OrchestrationV2ProviderThreadJson,
-  ThreadId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ProviderThreadJson } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, vi } from "vite-plus/test";

@@ -53,7 +53,9 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
-vi.mock("../../lib/time", () => ({ relativeTime: () => "now" }));
+vi.mock("@t3tools/client-runtime/relative-time", () => ({
+  formatRelativeTimeLabel: () => "now",
+}));
 vi.mock("../usage/UsageLimitsSection", () => ({ resetLabels: () => undefined }));
 
 import { ComposerQuotaChip } from "./ComposerQuotaChip";

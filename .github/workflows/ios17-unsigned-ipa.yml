@@ -156,8 +156,19 @@ jobs:
           ent["application-identifier"] = f"{team}.{bundle}"
           ent["com.apple.developer.team-identifier"] = team
           ent["com.apple.security.application-groups"] = [f"group.{bundle}"]
+          primary_keychain_group = f"{team}.{bundle}"
           groups = ent.get("keychain-access-groups", [])
-          ent["keychain-access-groups"] = [f"{team}.{bundle}"] + [g for g in groups if g != f"{team}.{bundle}"]
+          if not isinstance(groups, list):
+              groups = []
+          additional_groups = []
+          for group in groups:
+              if (
+                  isinstance(group, str)
+                  and group != primary_keychain_group
+                  and group not in additional_groups
+              ):
+                  additional_groups.append(group)
+          ent["keychain-access-groups"] = [primary_keychain_group, *additional_groups]
           ent["get-task-allow"] = False
           with open(dst, "wb") as f:
               plistlib.dump(ent, f)
@@ -220,6 +231,13 @@ jobs:
               find "$appex/Frameworks" -maxdepth 2 \( -name "*.framework" -o -name "*.dylib" \) 2>/dev/null | while read -r fw; do
                 if [ -d "$fw" ]; then bin="$fw/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$fw/Info.plist")"; else bin="$fw"; fi
                 ldid -S "$bin" || true
+              done
+            fi
+            if [ "$ext_name" = "ExpoWidgetsTarget" ]; then
+              for dylib in "$appex/ExpoWidgetsTarget.debug.dylib" "$appex/__preview.dylib"; do
+                [ -f "$dylib" ] || continue
+                echo "Fakesigning widget helper: $dylib"
+                ldid -S "$dylib"
               done
             fi
             ldid -S"$ext_ent_dst" "$appex/$ext_exec"

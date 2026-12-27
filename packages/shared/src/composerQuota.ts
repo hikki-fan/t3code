@@ -1,10 +1,10 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  ProviderInstanceId,
-  ServerProvider,
   ServerProviderUsageWindow,
   UsageLimitSourceAccount,
   UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import {
   collectLimitPools,
@@ -277,11 +277,22 @@ function hasMagpieEndpoint(provider: ServerProvider) {
   );
 }
 
+function canResolveQuotaRoute(provider: ServerProvider) {
+  return (
+    provider.auth.status === "authenticated" ||
+    (provider.driver === "codex" &&
+      provider.enabled &&
+      provider.status === "ready" &&
+      provider.auth.status === "unknown" &&
+      hasMagpieEndpoint(provider))
+  );
+}
+
 export function resolveMagpiePoolSources(
   provider: ServerProvider | undefined,
   sources: UsageLimitSourceSnapshots,
 ): UsageLimitSourceSnapshots {
-  if (!provider || provider.auth.status !== "authenticated") return [];
+  if (!provider || !canResolveQuotaRoute(provider)) return [];
   if (
     provider.driver !== "codex" &&
     (provider.driver !== "antigravity" || provider.auth.type !== "gemini-api-key")
@@ -304,7 +315,7 @@ export function classifyComposerQuotaProvider(
   provider: ServerProvider | undefined,
   sources: UsageLimitSourceSnapshots,
 ): "native" | "hidden" | "magpie" | "bridge" {
-  if (provider?.auth.status === "authenticated") {
+  if (provider && canResolveQuotaRoute(provider)) {
     if (
       provider.driver === "codex" &&
       (hasMagpieEndpoint(provider) || resolveMagpiePoolSources(provider, sources).length > 0)

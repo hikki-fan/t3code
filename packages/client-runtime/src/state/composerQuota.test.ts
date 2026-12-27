@@ -1,11 +1,7 @@
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  WS_METHODS,
-  type ComposerQuotaInput,
-  type ComposerQuotaResult,
-} from "@t3tools/contracts";
+import type { ComposerQuotaInput, ComposerQuotaResult } from "@t3tools/contracts/composerQuota";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,

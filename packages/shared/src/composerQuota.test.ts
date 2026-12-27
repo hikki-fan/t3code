@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  UsageLimitSourceId,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-  type UsageLimitSourceAccount,
-  type UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceAccount,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import {
   classifyComposerQuotaProvider,
@@ -257,6 +256,18 @@ describe("quota routing and pooling", () => {
     const routed = provider({ endpoint });
     expect(classifyComposerQuotaProvider(routed, [])).toBe("magpie");
     expect(resolveMagpiePoolSources(routed, sources)).toEqual(sources);
+    const gateway: ServerProvider = { ...routed, auth: { status: "unknown", endpoint } };
+    expect(classifyComposerQuotaProvider(gateway, [])).toBe("magpie");
+    expect(resolveMagpiePoolSources(gateway, sources)).toEqual(sources);
+    for (const other of [
+      { ...gateway, enabled: false },
+      { ...gateway, auth: { status: "unauthenticated", endpoint } },
+      { ...gateway, auth: { status: "unknown", endpoint: `${endpoint}other` } },
+      { ...gateway, auth: { status: "unknown", endpoint: "https://example.invalid" } },
+    ] satisfies ServerProvider[]) {
+      expect(classifyComposerQuotaProvider(other, sources)).toBe("hidden");
+      expect(resolveMagpiePoolSources(other, sources)).toEqual([]);
+    }
     expect(
       resolveMagpiePoolSources(routed, [{ ...sources[0]!, id: UsageLimitSourceId.make("other") }]),
     ).toEqual([]);
